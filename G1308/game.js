@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "16/20",
+    step: "17/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -376,6 +376,12 @@
       invalidPos: null,
       invalidReason: "",
       lastCueKind: "none",
+    },
+    audio: {
+      ctx: null,
+      unlocked: false,
+      enabled: true,
+      cueLog: [],
     },
     pointer: {
       clientX: 0,
@@ -1583,10 +1589,93 @@
     evaluateLevel1Mechanics();
   }
 
+  const AUDIO_CUES = {
+    valid: {
+      type: "triangle",
+      notes: [523.25, 659.25],
+      stepSec: 0.055,
+      durationSec: 0.09,
+      gain: 0.14,
+    },
+    warning: {
+      type: "sawtooth",
+      notes: [220, 185],
+      stepSec: 0.09,
+      durationSec: 0.12,
+      gain: 0.1,
+    },
+    completion: {
+      type: "sine",
+      notes: [523.25, 659.25, 783.99, 1046.5],
+      stepSec: 0.075,
+      durationSec: 0.18,
+      gain: 0.16,
+    },
+  };
+
+  function unlockAudio() {
+    if (state.audio.unlocked) {
+      if (state.audio.ctx && state.audio.ctx.state === "suspended" && state.audio.ctx.resume) {
+        state.audio.ctx.resume();
+      }
+      return true;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      return false;
+    }
+    state.audio.ctx = new AudioCtx();
+    if (state.audio.ctx.state === "suspended" && state.audio.ctx.resume) {
+      state.audio.ctx.resume();
+    }
+    state.audio.unlocked = true;
+    return true;
+  }
+
+  function playSoundCue(kind) {
+    const spec = AUDIO_CUES[kind];
+    if (!spec || !state.audio.enabled || !state.audio.unlocked || !state.audio.ctx) {
+      return false;
+    }
+    const audioCtx = state.audio.ctx;
+    const now = audioCtx.currentTime || 0;
+
+    for (let i = 0; i < spec.notes.length; i += 1) {
+      const osc = audioCtx.createOscillator();
+      const gainNode = audioCtx.createGain();
+      const start = now + i * spec.stepSec;
+      const end = start + spec.durationSec;
+
+      osc.type = spec.type;
+      osc.frequency.setValueAtTime(spec.notes[i], start);
+
+      gainNode.gain.setValueAtTime(0.0001, start);
+      gainNode.gain.exponentialRampToValueAtTime(spec.gain, start + 0.015);
+      gainNode.gain.exponentialRampToValueAtTime(0.0001, end);
+
+      osc.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(end + 0.01);
+    }
+
+    state.audio.cueLog.push({
+      kind,
+      type: spec.type,
+      notes: spec.notes.slice(),
+      time: Number(state.time.toFixed(2)),
+    });
+    if (state.audio.cueLog.length > 24) {
+      state.audio.cueLog.shift();
+    }
+    return true;
+  }
+
   function triggerSuccessFeedback(pos) {
     state.feedback.successTimer = 1.0;
     state.feedback.successPos = { x: pos.x, y: pos.y };
     state.feedback.lastCueKind = "success";
+    playSoundCue("valid");
   }
 
   function triggerInvalidFeedback(pos, reason) {
@@ -1594,6 +1683,7 @@
     state.feedback.invalidPos = { x: pos.x, y: pos.y };
     state.feedback.invalidReason = reason;
     state.feedback.lastCueKind = "invalid";
+    playSoundCue("warning");
   }
 
   function resolveLevelResult(status, reason) {
@@ -1614,8 +1704,10 @@
       state.tutorial.successPulse = 1;
       state.objects.stylus.state = "completed";
       state.objects.blueprintTarget.state = "completed";
+      playSoundCue("completion");
     } else {
       state.level1.failed = true;
+      playSoundCue("warning");
     }
     return true;
   }
@@ -1772,6 +1864,7 @@
     mp.state = mp.angleDeg % 90 === 45 ? "completed" : "selected";
     state.mirrorAngleDeg = mp.angleDeg;
     state.switchCount += 1;
+    playSoundCue("valid");
     updateHud();
   }
 
@@ -1821,6 +1914,7 @@
       if (hc.phaseElapsed >= sched.recoverySec) {
         hc.phase = "warning";
         hc.phaseElapsed -= sched.recoverySec;
+        playSoundCue("warning");
       }
     } else if (hc.phase === "warning") {
       if (hc.phaseElapsed >= sched.warningSec) {
@@ -2121,6 +2215,7 @@
     if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) {
       return;
     }
+    unlockAudio();
     const code = ev.code;
 
     if (
@@ -2169,6 +2264,7 @@
     state.pointer.activeCorner = findNearestCorner(mapped.x, mapped.y);
 
     if (ev.type === "pointerdown") {
+      unlockAudio();
       state.pointer.isDown = true;
       const stylus = state.objects.stylus;
       const targetPt = zonePoint(ZONES.miniTable, TUTORIAL.targetUV);
@@ -2338,6 +2434,7 @@
 
     if (hud.next) {
       hud.next.addEventListener("click", () => {
+        unlockAudio();
         if (state.currentLevel === 1 && state.level1.resultStatus === "won") {
           loadLevel(2);
         }
@@ -2345,7 +2442,10 @@
     }
 
     if (hud.retry) {
-      hud.retry.addEventListener("click", () => dispatchAction("resetDeck"));
+      hud.retry.addEventListener("click", () => {
+        unlockAudio();
+        dispatchAction("resetDeck");
+      });
     }
   }
 
@@ -2375,6 +2475,9 @@
     scaleAroundPivotUV,
     spriteBoundsOverlap,
     hitTestObject,
+    unlockAudio,
+    playSoundCue,
+    AUDIO_CUES,
     checkVictoryConditions,
     resolveLevelResult,
     evaluateLevel1Mechanics,

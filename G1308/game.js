@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "07/20",
+    step: "08/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -104,8 +104,9 @@
 
   const hud = {
     stage: document.getElementById("hud-stage"),
-    mirror: document.getElementById("hud-mirror"),
     trace: document.getElementById("hud-trace"),
+    score: document.getElementById("hud-score"),
+    time: document.getElementById("hud-time"),
     deviation: document.getElementById("hud-deviation"),
     pointer: document.getElementById("hud-pointer"),
     status: document.getElementById("hud-status"),
@@ -277,6 +278,9 @@
       currentDeviationPx: 0,
       creditCount: 0,
       creditedIds: new Set(),
+      score: 0,
+      elapsedSec: 0,
+      hudFrozen: false,
       completed: false,
     },
     pointer: {
@@ -324,6 +328,9 @@
     state.level1.currentDeviationPx = 0;
     state.level1.creditCount = 0;
     state.level1.creditedIds = new Set();
+    state.level1.score = 0;
+    state.level1.elapsedSec = 0;
+    state.level1.hudFrozen = false;
     state.level1.completed = false;
   }
 
@@ -1318,6 +1325,8 @@
         cp.credited = true;
         state.level1.creditedIds.add(cp.id);
         state.level1.creditCount += 1;
+        const precisionBonus = Math.max(0, Math.round(CONFIG.checkpointTolerancePx - dev)) * 5;
+        state.level1.score += 100 + precisionBonus;
         if (!state.tutorial.hintDismissed) {
           state.tutorial.hintDismissed = true;
         }
@@ -1340,6 +1349,7 @@
 
     if (clearedCount === state.level1.checkpoints.length && !state.level1.completed) {
       state.level1.completed = true;
+      state.level1.hudFrozen = true;
       state.tutorial.aligned = true;
       state.tutorial.hintDismissed = true;
       state.tutorial.successPulse = 1;
@@ -1399,8 +1409,11 @@
       });
     }
 
-    // Level 1 core mechanic: scale path around fixed pivot & measure checkpoint deviation
-    evaluateLevel1Mechanics();
+    // Level 1 core mechanic: advance timer & evaluate until completion freezes HUD
+    if (!state.level1.hudFrozen) {
+      state.level1.elapsedSec += dt;
+      evaluateLevel1Mechanics();
+    }
     updateHud();
 
     if (state.tutorial.successPulse > 0) {
@@ -1441,14 +1454,21 @@
   }
 
   function updateHud() {
+    const totalCP = state.level1.checkpoints.length;
+    const clearedCP = state.level1.creditCount;
+
     if (hud.stage) {
-      hud.stage.textContent = state.level1.completed ? "Deck I · Cleared" : "Deck I · Level 1";
-    }
-    if (hud.mirror) {
-      hud.mirror.textContent = `Mirrors: ${state.mirrorAngleDeg}°`;
+      hud.stage.textContent = state.level1.hudFrozen ? "Deck I · Cleared" : "Deck I · Tutorial";
     }
     if (hud.trace) {
-      hud.trace.textContent = `Trace: ${Math.round(state.traceProgress)}%`;
+      hud.trace.textContent = `Goal: ${clearedCP}/${totalCP} (${Math.round(state.traceProgress)}%)`;
+    }
+    if (hud.score) {
+      hud.score.textContent = `Score: ${state.level1.score}`;
+    }
+    if (hud.time) {
+      const t = state.level1.elapsedSec.toFixed(1);
+      hud.time.textContent = state.level1.hudFrozen ? `Time: ${t}s (Locked)` : `Time: ${t}s`;
     }
     if (hud.deviation) {
       const dev = state.level1.currentDeviationPx;
@@ -1695,7 +1715,14 @@
       canvasFound: Boolean(canvas),
       context2dReady: Boolean(ctx),
       hudElementsFound: Boolean(
-        hud.stage && hud.mirror && hud.trace && hud.pointer && hud.status && hud.retry
+        hud.stage &&
+          hud.trace &&
+          hud.score &&
+          hud.time &&
+          hud.deviation &&
+          hud.pointer &&
+          hud.status &&
+          hud.retry
       ),
       logicalSize: `${CONFIG.logicalWidth}x${CONFIG.logicalHeight}`,
       cornersAtTwoSizesOk: cornerCheck.allOk,

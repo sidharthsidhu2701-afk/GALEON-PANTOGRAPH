@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "08/20",
+    step: "09/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -282,6 +282,9 @@
       elapsedSec: 0,
       hudFrozen: false,
       completed: false,
+      failed: false,
+      resultStatus: "active", // "active" | "won" | "failed"
+      resultReason: "",
     },
     pointer: {
       clientX: 0,
@@ -332,6 +335,9 @@
     state.level1.elapsedSec = 0;
     state.level1.hudFrozen = false;
     state.level1.completed = false;
+    state.level1.failed = false;
+    state.level1.resultStatus = "active";
+    state.level1.resultReason = "";
   }
 
   function snapshotObjectsState() {
@@ -1350,11 +1356,23 @@
     if (clearedCount === state.level1.checkpoints.length && !state.level1.completed) {
       state.level1.completed = true;
       state.level1.hudFrozen = true;
+      state.level1.resultStatus = "won";
+      state.level1.resultReason = "All 3 bulkhead checkpoints aligned at 1.0x pivot scale.";
       state.tutorial.aligned = true;
       state.tutorial.hintDismissed = true;
       state.tutorial.successPulse = 1;
       stylus.state = "completed";
       state.objects.blueprintTarget.state = "completed";
+    } else if (
+      !state.level1.completed &&
+      !state.level1.failed &&
+      (projectedUV.u < 0 || projectedUV.u > 1 || projectedUV.v < 0 || projectedUV.v > 1)
+    ) {
+      state.level1.failed = true;
+      state.level1.hudFrozen = true;
+      state.level1.resultStatus = "failed";
+      state.level1.resultReason = "Linkage over-strain: projected nib exited bulkhead bounds.";
+      state.draggingStylus = false;
     }
   }
 
@@ -1436,6 +1454,53 @@
     }
   }
 
+  function drawResultOverlay() {
+    if (state.level1.resultStatus === "active") {
+      return;
+    }
+    const { logicalWidth: W, logicalHeight: H, palette } = CONFIG;
+    const isWon = state.level1.resultStatus === "won";
+    const accent = isWon ? palette.completedGlow : palette.hazardGlow;
+    const title = isWon ? "DECK I CLEARED" : "RIGGING FAULT";
+
+    const boxW = 470;
+    const boxH = 128;
+    const bx = (W - boxW) / 2;
+    const by = (H - boxH) / 2;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(4, 12, 20, 0.88)";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "700 18px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = accent;
+    ctx.fillText(title, W / 2, by + 28);
+
+    ctx.font = "500 12.5px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = palette.textLight;
+    ctx.fillText(state.level1.resultReason, W / 2, by + 56);
+
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = palette.brassBright;
+    ctx.fillText(
+      `Score: ${state.level1.score}  ·  Time: ${state.level1.elapsedSec.toFixed(1)}s`,
+      W / 2,
+      by + 80
+    );
+
+    ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = palette.textMuted;
+    ctx.fillText("Click Retry or press R for a clean reset", W / 2, by + 104);
+    ctx.restore();
+  }
+
   function render() {
     const progress = state.tutorial.aligned ? 1 : state.traceProgress / 100;
 
@@ -1451,6 +1516,7 @@
     drawInteractiveNodes(state.time);
     drawCornerCalibration();
     drawPointerReticle();
+    drawResultOverlay();
   }
 
   function updateHud() {
@@ -1458,7 +1524,13 @@
     const clearedCP = state.level1.creditCount;
 
     if (hud.stage) {
-      hud.stage.textContent = state.level1.hudFrozen ? "Deck I · Cleared" : "Deck I · Tutorial";
+      if (state.level1.resultStatus === "won") {
+        hud.stage.textContent = "Deck I · Cleared";
+      } else if (state.level1.resultStatus === "failed") {
+        hud.stage.textContent = "Deck I · Fault";
+      } else {
+        hud.stage.textContent = "Deck I · Tutorial";
+      }
     }
     if (hud.trace) {
       hud.trace.textContent = `Goal: ${clearedCP}/${totalCP} (${Math.round(state.traceProgress)}%)`;
@@ -1473,6 +1545,9 @@
     if (hud.deviation) {
       const dev = state.level1.currentDeviationPx;
       hud.deviation.textContent = Number.isFinite(dev) ? `Dev: ${dev.toFixed(1)}px` : "Dev: —";
+    }
+    if (hud.status && state.level1.resultReason) {
+      hud.status.textContent = state.level1.resultReason;
     }
     if (hud.pointer) {
       if (state.pointer.inside) {
@@ -1640,8 +1715,12 @@
 
   function handleRetry() {
     state.retryCount += 1;
+    clearHeldInput();
     resetInteractiveObjects();
     state.bubbles = seedBubbles(22);
+    if (hud.status) {
+      hud.status.textContent = `${CONFIG.logicalWidth}×${CONFIG.logicalHeight} → ${state.displayWidth}×${state.displayHeight}px`;
+    }
     updateHud();
     console.info(`[${CONFIG.id}] Interactive objects reset (retry #${state.retryCount})`);
   }

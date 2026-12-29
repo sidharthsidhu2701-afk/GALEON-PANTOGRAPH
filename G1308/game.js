@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "09/20",
+    step: "10/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -1333,7 +1333,7 @@
         state.level1.creditCount += 1;
         const precisionBonus = Math.max(0, Math.round(CONFIG.checkpointTolerancePx - dev)) * 5;
         state.level1.score += 100 + precisionBonus;
-        if (!state.tutorial.hintDismissed) {
+        if (i > 0 && !state.tutorial.hintDismissed) {
           state.tutorial.hintDismissed = true;
         }
       }
@@ -1584,6 +1584,9 @@
    * Unified action dispatcher shared by both pointer and keyboard inputs.
    */
   function dispatchAction(actionName, payload) {
+    if ((state.level1.completed || state.level1.failed) && actionName !== "resetDeck") {
+      return;
+    }
     state.input.lastAction = actionName;
     switch (actionName) {
       case "moveTracerUV":

@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "14/20",
+    step: "15/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -359,6 +359,7 @@
       failed: false,
       resultStatus: "active", // "active" | "won" | "failed"
       resultReason: "",
+      resultCount: 0,
     },
     hazardCycle: {
       phase: "recovery", // "recovery" | "warning" | "active"
@@ -428,6 +429,7 @@
     state.level1.failed = false;
     state.level1.resultStatus = "active";
     state.level1.resultReason = "";
+    state.level1.resultCount = 0;
     state.hazardCycle.phase = "recovery";
     state.hazardCycle.phaseElapsed = 0;
     state.hazardCycle.cycleCount = 0;
@@ -1514,7 +1516,69 @@
     evaluateLevel1Mechanics();
   }
 
+  function resolveLevelResult(status, reason) {
+    if (state.level1.resultStatus !== "active") {
+      return false;
+    }
+    state.level1.resultStatus = status;
+    state.level1.resultReason = reason;
+    state.level1.resultCount += 1;
+    state.level1.hudFrozen = true;
+    state.draggingStylus = false;
+    state.input.heldKeys.clear();
+
+    if (status === "won") {
+      state.level1.completed = true;
+      state.tutorial.aligned = true;
+      state.tutorial.hintDismissed = true;
+      state.tutorial.successPulse = 1;
+      state.objects.stylus.state = "completed";
+      state.objects.blueprintTarget.state = "completed";
+    } else {
+      state.level1.failed = true;
+    }
+    return true;
+  }
+
+  function checkVictoryConditions(levelCfg, projectedUV, clearedCount) {
+    const scaleFactor = state.objects.linkageScale.scaleFactor;
+    const allCheckpointsCleared = clearedCount === state.level1.checkpoints.length;
+    const validScale = Math.abs(scaleFactor - levelCfg.requiredScaleFactor) < 1e-6;
+    const withinTime =
+      !levelCfg.timeLimitSec || state.level1.elapsedSec < levelCfg.timeLimitSec;
+    const withinBounds =
+      projectedUV.u >= 0 &&
+      projectedUV.u <= 1 &&
+      projectedUV.v >= 0 &&
+      projectedUV.v <= 1;
+    const dualLaneSwitched =
+      !levelCfg.splitLanes ||
+      (state.switchCount > 0 &&
+        state.level1.checkpoints.some((cp) => cp.lane === "upper" && cp.cleared) &&
+        state.level1.checkpoints.some((cp) => cp.lane === "lower" && cp.cleared));
+
+    return {
+      allMet:
+        state.level1.resultStatus === "active" &&
+        allCheckpointsCleared &&
+        validScale &&
+        withinTime &&
+        withinBounds &&
+        dualLaneSwitched,
+      conditions: {
+        allCheckpointsCleared,
+        validScale,
+        withinTime,
+        withinBounds,
+        dualLaneSwitched,
+      },
+    };
+  }
+
   function evaluateLevel1Mechanics() {
+    if (state.level1.resultStatus !== "active") {
+      return;
+    }
     const levelCfg = LEVELS[state.currentLevel] || LEVELS[1];
     const stylus = state.objects.stylus;
     const scaleFactor = state.objects.linkageScale.scaleFactor;
@@ -1585,40 +1649,29 @@
     state.traceProgress = Math.round((clearedCount / state.level1.checkpoints.length) * 100);
     state.objects.blueprintTarget.traceProgress = state.traceProgress;
 
-    if (clearedCount === state.level1.checkpoints.length && !state.level1.completed) {
-      state.level1.completed = true;
-      state.level1.hudFrozen = true;
-      state.level1.resultStatus = "won";
-      state.level1.resultReason =
+    const victory = checkVictoryConditions(levelCfg, projectedUV, clearedCount);
+
+    if (levelCfg.timeLimitSec && state.level1.elapsedSec >= levelCfg.timeLimitSec && !victory.allMet) {
+      const remaining = state.level1.checkpoints
+        .filter((c) => !c.cleared)
+        .map((c) => c.label)
+        .join(", ");
+      resolveLevelResult(
+        "failed",
+        `Time expired (${levelCfg.timeLimitSec}s): ${clearedCount}/${state.level1.checkpoints.length} cleared (${remaining} remaining).`
+      );
+    } else if (!victory.conditions.withinBounds) {
+      resolveLevelResult(
+        "failed",
+        "Linkage over-strain: projected nib exited bulkhead bounds."
+      );
+    } else if (victory.allMet) {
+      resolveLevelResult(
+        "won",
         levelCfg.id === 2
           ? "Dual-lane bulkhead traced with 45° mirror routing!"
-          : "All 3 bulkhead checkpoints aligned at 1.0x pivot scale.";
-      state.tutorial.aligned = true;
-      state.tutorial.hintDismissed = true;
-      state.tutorial.successPulse = 1;
-      stylus.state = "completed";
-      state.objects.blueprintTarget.state = "completed";
-    } else if (
-      !state.level1.completed &&
-      !state.level1.failed &&
-      levelCfg.timeLimitSec &&
-      state.level1.elapsedSec >= levelCfg.timeLimitSec
-    ) {
-      state.level1.failed = true;
-      state.level1.hudFrozen = true;
-      state.level1.resultStatus = "failed";
-      state.level1.resultReason = "Time expired: deck flooded before dual-lane trace completed.";
-      state.draggingStylus = false;
-    } else if (
-      !state.level1.completed &&
-      !state.level1.failed &&
-      (projectedUV.u < 0 || projectedUV.u > 1 || projectedUV.v < 0 || projectedUV.v > 1)
-    ) {
-      state.level1.failed = true;
-      state.level1.hudFrozen = true;
-      state.level1.resultStatus = "failed";
-      state.level1.resultReason = "Linkage over-strain: projected nib exited bulkhead bounds.";
-      state.draggingStylus = false;
+          : "All 3 bulkhead checkpoints aligned at 1.0x pivot scale."
+      );
     }
   }
 
@@ -1652,15 +1705,10 @@
   }
 
   function triggerBallastFailure() {
-    if (state.level1.completed || state.level1.failed) {
-      return;
-    }
-    state.level1.failed = true;
-    state.level1.hudFrozen = true;
-    state.level1.resultStatus = "failed";
-    state.level1.resultReason = "Struck by shifting cannon ballast surge during active interval.";
-    state.draggingStylus = false;
-    state.input.heldKeys.clear();
+    resolveLevelResult(
+      "failed",
+      "Struck by shifting cannon ballast surge during active interval."
+    );
   }
 
   function updateHazardCycle(dt) {
@@ -2223,6 +2271,8 @@
     scaleAroundPivotUV,
     spriteBoundsOverlap,
     hitTestObject,
+    checkVictoryConditions,
+    resolveLevelResult,
     evaluateLevel1Mechanics,
     completeTutorialAlignment,
     toggleMirrorSwitch,

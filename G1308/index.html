@@ -14,10 +14,10 @@
         <h1 class="game-title">Galleon Pantograph</h1>
       </div>
       <div class="hud-meta">
-        <span class="hud-chip" id="hud-stage">Deck I · Objects</span>
+        <span class="hud-chip" id="hud-stage">Deck I · Controls</span>
         <span class="hud-chip" id="hud-mirror">Mirrors: 0°</span>
         <span class="hud-chip" id="hud-trace">Trace: 0%</span>
-        <button type="button" class="retry-btn" id="btn-retry" aria-label="Retry current deck">Retry</button>
+        <button type="button" class="retry-btn" id="btn-retry" aria-label="Retry current deck">Retry (R)</button>
       </div>
     </header>
 
@@ -29,13 +29,17 @@
       </div>
     </main>
 
-    <footer class="control-strip" id="instruction-bar" aria-label="Game instructions">
-      <span class="instruction-text">
-        Click any deck part to select it · Drag stylus to apex to complete trace · Toggle switch to rotate mirror 45° · Retry resets all parts
-      </span>
+    <footer class="control-strip" id="instruction-bar" aria-label="Game controls and bindings">
+      <div class="bindings-list" id="bindings-list">
+        <span class="binding-item"><kbd>Drag</kbd> / <kbd>WASD</kbd> / <kbd>Arrows</kbd> Move Tracer</span>
+        <span class="binding-item"><kbd>Click Apex</kbd> / <kbd>Enter</kbd> Align</span>
+        <span class="binding-item"><kbd>Click Rig</kbd> / <kbd>E</kbd> Scale</span>
+        <span class="binding-item"><kbd>Click Switch</kbd> / <kbd>F</kbd> Mirror 45°</span>
+        <span class="binding-item"><kbd>Retry</kbd> / <kbd>R</kbd> Reset</span>
+      </div>
       <span class="status-group">
         <span id="hud-pointer">Ptr: —</span>
-        <span id="hud-status">960×540 · Step 02 / 20</span>
+        <span id="hud-status">960×540 · Step 05 / 20</span>
       </span>
     </footer>
   </div>

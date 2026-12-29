@@ -4,13 +4,14 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "04/20",
+    step: "05/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
     mirrorStepDeg: 45,
     cornerSnapPx: 26,
     tutorialSnapPx: 24,
+    tracerKeySpeedUV: 0.65,
     maxDt: 0.05,
     palette: {
       // Muted, low-contrast sunken background
@@ -59,6 +60,17 @@
   const TUTORIAL = {
     startUV: { u: 0.22, v: 0.78 },
     targetUV: { u: 0.5, v: 0.22 },
+  };
+
+  const INPUT_BINDINGS = {
+    moveUp: ["KeyW", "ArrowUp"],
+    moveDown: ["KeyS", "ArrowDown"],
+    moveLeft: ["KeyA", "ArrowLeft"],
+    moveRight: ["KeyD", "ArrowRight"],
+    alignApex: ["Enter"],
+    stepScale: ["KeyE"],
+    toggleSwitch: ["KeyF"],
+    resetDeck: ["KeyR"],
   };
 
   const LOGICAL_CORNERS = [
@@ -210,6 +222,11 @@
     selectedObjectId: null,
     draggingStylus: false,
     objects: createInteractiveObjects(),
+    input: {
+      heldKeys: new Set(),
+      lastAction: null,
+      blurCount: 0,
+    },
     tutorial: {
       aligned: false,
       hintDismissed: false,
@@ -1187,6 +1204,24 @@
     state.time += dt;
     state.frameCount += 1;
 
+    // Continuous keyboard steering over miniature guide (WASD / Arrow keys)
+    const held = state.input.heldKeys;
+    let moveX = 0;
+    let moveY = 0;
+    if (INPUT_BINDINGS.moveLeft.some((k) => held.has(k))) moveX -= 1;
+    if (INPUT_BINDINGS.moveRight.some((k) => held.has(k))) moveX += 1;
+    if (INPUT_BINDINGS.moveUp.some((k) => held.has(k))) moveY -= 1;
+    if (INPUT_BINDINGS.moveDown.some((k) => held.has(k))) moveY += 1;
+
+    if (moveX !== 0 || moveY !== 0) {
+      const len = Math.hypot(moveX, moveY);
+      const speed = CONFIG.tracerKeySpeedUV * dt;
+      dispatchAction("moveTracerDelta", {
+        du: (moveX / len) * speed,
+        dv: (moveY / len) * speed,
+      });
+    }
+
     if (state.tutorial.successPulse > 0) {
       state.tutorial.successPulse = Math.max(0, state.tutorial.successPulse - dt * 1.4);
     }
@@ -1226,7 +1261,7 @@
 
   function updateHud() {
     if (hud.stage) {
-      hud.stage.textContent = state.tutorial.aligned ? "Deck I · Aligned" : "Deck I · Objects";
+      hud.stage.textContent = state.tutorial.aligned ? "Deck I · Aligned" : "Deck I · Controls";
     }
     if (hud.mirror) {
       hud.mirror.textContent = `Mirrors: ${state.mirrorAngleDeg}°`;
@@ -1242,6 +1277,108 @@
         hud.pointer.textContent = "Ptr: —";
       }
     }
+  }
+
+  function stepLinkageScale() {
+    selectObject("linkageScale");
+    const scaleObj = state.objects.linkageScale;
+    scaleObj.scaleFactor =
+      scaleObj.scaleFactor >= 1.6 ? 1.0 : Number((scaleObj.scaleFactor + 0.3).toFixed(1));
+    if (scaleObj.scaleFactor === 1.6) {
+      scaleObj.state = "completed";
+    }
+  }
+
+  function moveTracerToUV(u, v) {
+    const stylus = state.objects.stylus;
+    const minUV = 0.08;
+    const maxUV = 0.92;
+    stylus.uv.u = Math.min(Math.max(u, minUV), maxUV);
+    stylus.uv.v = Math.min(Math.max(v, minUV), maxUV);
+    stylus.position = zonePoint(ZONES.miniTable, stylus.uv);
+    selectObject("stylus");
+    updateTutorialProgress();
+  }
+
+  /**
+   * Unified action dispatcher shared by both pointer and keyboard inputs.
+   */
+  function dispatchAction(actionName, payload) {
+    state.input.lastAction = actionName;
+    switch (actionName) {
+      case "moveTracerUV":
+        moveTracerToUV(payload.u, payload.v);
+        break;
+      case "moveTracerDelta":
+        moveTracerToUV(
+          state.objects.stylus.uv.u + payload.du,
+          state.objects.stylus.uv.v + payload.dv
+        );
+        break;
+      case "alignApex":
+        completeTutorialAlignment();
+        break;
+      case "stepScale":
+        stepLinkageScale();
+        break;
+      case "toggleSwitch":
+        selectObject("mirrorSwitch");
+        toggleMirrorSwitch();
+        break;
+      case "resetDeck":
+        handleRetry();
+        return;
+      default:
+        break;
+    }
+    updateHud();
+  }
+
+  function clearHeldInput() {
+    state.input.heldKeys.clear();
+    state.pointer.isDown = false;
+    state.draggingStylus = false;
+    state.input.blurCount += 1;
+  }
+
+  function handleKeyDown(ev) {
+    if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) {
+      return;
+    }
+    const code = ev.code;
+
+    if (
+      INPUT_BINDINGS.moveUp.includes(code) ||
+      INPUT_BINDINGS.moveDown.includes(code) ||
+      INPUT_BINDINGS.moveLeft.includes(code) ||
+      INPUT_BINDINGS.moveRight.includes(code)
+    ) {
+      ev.preventDefault();
+      state.input.heldKeys.add(code);
+      return;
+    }
+
+    if (ev.repeat) {
+      return;
+    }
+
+    if (INPUT_BINDINGS.alignApex.includes(code)) {
+      ev.preventDefault();
+      dispatchAction("alignApex");
+    } else if (INPUT_BINDINGS.stepScale.includes(code)) {
+      ev.preventDefault();
+      dispatchAction("stepScale");
+    } else if (INPUT_BINDINGS.toggleSwitch.includes(code)) {
+      ev.preventDefault();
+      dispatchAction("toggleSwitch");
+    } else if (INPUT_BINDINGS.resetDeck.includes(code)) {
+      ev.preventDefault();
+      dispatchAction("resetDeck");
+    }
+  }
+
+  function handleKeyUp(ev) {
+    state.input.heldKeys.delete(ev.code);
   }
 
   function handlePointerEvent(ev) {
@@ -1262,18 +1399,14 @@
       const distTarget = Math.hypot(mapped.x - targetPt.x, mapped.y - targetPt.y);
 
       if (!state.tutorial.aligned && distTarget <= 26) {
-        completeTutorialAlignment();
+        dispatchAction("alignApex");
       } else if (hitTestObject(stylus, mapped.x, mapped.y)) {
         selectObject("stylus");
         state.draggingStylus = true;
       } else if (hitTestObject(state.objects.mirrorSwitch, mapped.x, mapped.y)) {
-        selectObject("mirrorSwitch");
-        toggleMirrorSwitch();
+        dispatchAction("toggleSwitch");
       } else if (hitTestObject(state.objects.linkageScale, mapped.x, mapped.y)) {
-        selectObject("linkageScale");
-        const scaleObj = state.objects.linkageScale;
-        scaleObj.scaleFactor = scaleObj.scaleFactor >= 1.6 ? 1.0 : Number((scaleObj.scaleFactor + 0.3).toFixed(1));
-        if (scaleObj.scaleFactor === 1.6) scaleObj.state = "completed";
+        dispatchAction("stepScale");
       } else if (hitTestObject(state.objects.mirrorPanel, mapped.x, mapped.y)) {
         selectObject("mirrorPanel");
       } else if (hitTestObject(state.objects.cannonBallast, mapped.x, mapped.y)) {
@@ -1282,10 +1415,8 @@
         selectObject("blueprintTarget");
       }
     } else if (ev.type === "pointermove" && state.draggingStylus) {
-      const stylus = state.objects.stylus;
-      stylus.uv = pointToMiniUV(mapped.x, mapped.y);
-      stylus.position = zonePoint(ZONES.miniTable, stylus.uv);
-      updateTutorialProgress();
+      const uv = pointToMiniUV(mapped.x, mapped.y);
+      dispatchAction("moveTracerUV", uv);
     } else if (ev.type === "pointerup") {
       state.pointer.isDown = false;
       state.draggingStylus = false;
@@ -1401,6 +1532,14 @@
 
   function bindEvents() {
     window.addEventListener("resize", fitCanvasToWindow);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", clearHeldInput);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        clearHeldInput();
+      }
+    });
 
     if (canvas) {
       canvas.addEventListener("pointerenter", handlePointerEvent);
@@ -1411,7 +1550,7 @@
     }
 
     if (hud.retry) {
-      hud.retry.addEventListener("click", handleRetry);
+      hud.retry.addEventListener("click", () => dispatchAction("resetDeck"));
     }
   }
 
@@ -1430,6 +1569,7 @@
   window.G1308 = {
     CONFIG,
     ZONES,
+    INPUT_BINDINGS,
     state,
     clientToLogical,
     verifyCorners,
@@ -1437,6 +1577,8 @@
     completeTutorialAlignment,
     toggleMirrorSwitch,
     selectObject,
+    dispatchAction,
+    clearHeldInput,
     resetInteractiveObjects,
     verifyResetReproduction,
   };

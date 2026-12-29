@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "12/20",
+    step: "13/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -69,6 +69,11 @@
     ballastCycleSpeedPx: 95,
     ballastMinX: 318,
     ballastMaxX: 564,
+    hazardSchedule: {
+      recoverySec: 2.2,
+      warningSec: 1.4,
+      activeSec: 1.2,
+    },
     getActiveLane(angleDeg) {
       return Math.abs(angleDeg % 90) === 45 ? "lower" : "upper";
     },
@@ -345,6 +350,11 @@
       resultStatus: "active", // "active" | "won" | "failed"
       resultReason: "",
     },
+    hazardCycle: {
+      phase: "recovery", // "recovery" | "warning" | "active"
+      phaseElapsed: 0,
+      cycleCount: 0,
+    },
     pointer: {
       clientX: 0,
       clientY: 0,
@@ -408,6 +418,9 @@
     state.level1.failed = false;
     state.level1.resultStatus = "active";
     state.level1.resultReason = "";
+    state.hazardCycle.phase = "recovery";
+    state.hazardCycle.phaseElapsed = 0;
+    state.hazardCycle.cycleCount = 0;
   }
 
   function loadLevel(levelId) {
@@ -763,12 +776,24 @@
     const ballast = state.objects.cannonBallast;
     const { x, y } = ballast.position;
     const r = ballast.shape.r;
+    const phase = ballast.active ? state.hazardCycle.phase : "idle";
+    const sched = LEVEL2_CONSTRAINTS.hazardSchedule;
 
     ctx.save();
-    ctx.fillStyle = "rgba(8, 13, 18, 0.72)";
+    ctx.fillStyle =
+      phase === "active"
+        ? "rgba(130, 28, 22, 0.55)"
+        : phase === "warning"
+          ? "rgba(135, 84, 18, 0.48)"
+          : "rgba(8, 13, 18, 0.72)";
     ctx.fillRect(BALLAST_BAY.x, BALLAST_BAY.y, BALLAST_BAY.w, BALLAST_BAY.h);
-    ctx.strokeStyle = "rgba(90, 102, 114, 0.48)";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle =
+      phase === "active"
+        ? "#ff6b5b"
+        : phase === "warning"
+          ? palette.selectedGlow
+          : "rgba(90, 102, 114, 0.48)";
+    ctx.lineWidth = phase === "idle" ? 1.5 : 2.2;
     ctx.strokeRect(BALLAST_BAY.x, BALLAST_BAY.y, BALLAST_BAY.w, BALLAST_BAY.h);
 
     ctx.strokeStyle = "rgba(104, 118, 130, 0.35)";
@@ -780,14 +805,48 @@
     ctx.lineTo(BALLAST_BAY.x + BALLAST_BAY.w - 12, BALLAST_BAY.y + 23);
     ctx.stroke();
 
+    // Visible warning / active surge band across lower rigging deck
+    if (ballast.active && (phase === "warning" || phase === "active")) {
+      const pulse = 0.5 + 0.5 * Math.sin(state.time * 12);
+      ctx.fillStyle =
+        phase === "active"
+          ? `rgba(255, 90, 72, ${(0.18 + pulse * 0.14).toFixed(2)})`
+          : `rgba(255, 209, 102, ${(0.1 + pulse * 0.1).toFixed(2)})`;
+      ctx.fillRect(
+        ZONES.riggingDeck.x + 4,
+        ZONES.riggingDeck.y + ZONES.riggingDeck.h - 46,
+        ZONES.riggingDeck.w - 8,
+        42
+      );
+
+      ctx.font = "700 10.5px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = phase === "active" ? "#ff8a7a" : palette.selectedGlow;
+      const rem =
+        phase === "warning"
+          ? Math.max(0, sched.warningSec - state.hazardCycle.phaseElapsed).toFixed(1)
+          : Math.max(0, sched.activeSec - state.hazardCycle.phaseElapsed).toFixed(1);
+      ctx.fillText(
+        phase === "active"
+          ? `⚡ BALLAST SURGE ACTIVE (${rem}s) — HANDS OFF!`
+          : `⚠ BALLAST SURGE IN ${rem}s`,
+        ZONES.riggingDeck.x + ZONES.riggingDeck.w / 2,
+        ZONES.riggingDeck.y + ZONES.riggingDeck.h - 24
+      );
+    }
+
     drawStateRing(x, y, r + 6, ballast.state);
 
     ctx.fillStyle =
-      ballast.state === "selected"
-        ? "#6b7986"
-        : ballast.state === "completed"
-          ? "#4b8b87"
-          : palette.hazardDim;
+      phase === "active"
+        ? "#d94e3f"
+        : phase === "warning"
+          ? "#c98b32"
+          : ballast.state === "selected"
+            ? "#6b7986"
+            : ballast.state === "completed"
+              ? "#4b8b87"
+              : palette.hazardDim;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -802,15 +861,26 @@
 
     ctx.font = "600 9.5px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle =
-      ballast.active
-        ? palette.hazardGlow
-        : ballast.state === "selected"
+      phase === "active"
+        ? "#ff8a7a"
+        : phase === "warning"
           ? palette.selectedGlow
-          : "rgba(148, 168, 180, 0.72)";
+          : ballast.active
+            ? palette.completedGlow
+            : ballast.state === "selected"
+              ? palette.selectedGlow
+              : "rgba(148, 168, 180, 0.72)";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
+    const statusLabel = !ballast.active
+      ? `BALLAST · ${ballast.state.toUpperCase()}`
+      : phase === "active"
+        ? "BALLAST · SURGE ACTIVE"
+        : phase === "warning"
+          ? "BALLAST · WARNING"
+          : "BALLAST · RECOVERY";
     ctx.fillText(
-      ballast.active ? "BALLAST · CYCLING" : `BALLAST · ${ballast.state.toUpperCase()}`,
+      statusLabel,
       BALLAST_BAY.x + BALLAST_BAY.w - 10,
       BALLAST_BAY.y + BALLAST_BAY.h / 2
     );
@@ -1569,9 +1639,78 @@
     }
   }
 
+  function triggerBallastFailure() {
+    if (state.level1.completed || state.level1.failed) {
+      return;
+    }
+    state.level1.failed = true;
+    state.level1.hudFrozen = true;
+    state.level1.resultStatus = "failed";
+    state.level1.resultReason = "Struck by shifting cannon ballast surge during active interval.";
+    state.draggingStylus = false;
+    state.input.heldKeys.clear();
+  }
+
+  function updateHazardCycle(dt) {
+    const ballast = state.objects.cannonBallast;
+    if (!ballast.active) {
+      return;
+    }
+
+    const hc = state.hazardCycle;
+    const sched = LEVEL2_CONSTRAINTS.hazardSchedule;
+    hc.phaseElapsed += dt;
+
+    if (hc.phase === "recovery") {
+      ballast.position.x += ballast.vx * dt;
+      if (ballast.position.x >= LEVEL2_CONSTRAINTS.ballastMaxX) {
+        ballast.position.x = LEVEL2_CONSTRAINTS.ballastMaxX;
+        ballast.vx = -Math.abs(ballast.vx);
+      } else if (ballast.position.x <= LEVEL2_CONSTRAINTS.ballastMinX) {
+        ballast.position.x = LEVEL2_CONSTRAINTS.ballastMinX;
+        ballast.vx = Math.abs(ballast.vx);
+      }
+      if (hc.phaseElapsed >= sched.recoverySec) {
+        hc.phase = "warning";
+        hc.phaseElapsed -= sched.recoverySec;
+      }
+    } else if (hc.phase === "warning") {
+      if (hc.phaseElapsed >= sched.warningSec) {
+        hc.phase = "active";
+        hc.phaseElapsed -= sched.warningSec;
+      }
+    } else if (hc.phase === "active") {
+      const surgeSpeed = LEVEL2_CONSTRAINTS.ballastCycleSpeedPx * 2.4;
+      ballast.position.x += Math.sign(ballast.vx || 1) * surgeSpeed * dt;
+      if (ballast.position.x >= LEVEL2_CONSTRAINTS.ballastMaxX) {
+        ballast.position.x = LEVEL2_CONSTRAINTS.ballastMaxX;
+        ballast.vx = -Math.abs(ballast.vx || LEVEL2_CONSTRAINTS.ballastCycleSpeedPx);
+      } else if (ballast.position.x <= LEVEL2_CONSTRAINTS.ballastMinX) {
+        ballast.position.x = LEVEL2_CONSTRAINTS.ballastMinX;
+        ballast.vx = Math.abs(ballast.vx || LEVEL2_CONSTRAINTS.ballastCycleSpeedPx);
+      }
+
+      if (state.draggingStylus || state.input.heldKeys.size > 0) {
+        triggerBallastFailure();
+        return;
+      }
+
+      if (hc.phaseElapsed >= sched.activeSec) {
+        hc.phase = "recovery";
+        hc.phaseElapsed -= sched.activeSec;
+        hc.cycleCount += 1;
+      }
+    }
+  }
+
   function update(dt) {
     state.time += dt;
     state.frameCount += 1;
+
+    // Level 1 & Level 2 core mechanic: advance timer, ballast & evaluate until completion
+    if (!state.level1.hudFrozen) {
+      updateHazardCycle(dt);
+    }
 
     // Continuous keyboard steering over miniature guide (WASD / Arrow keys)
     const held = state.input.heldKeys;
@@ -1591,20 +1730,8 @@
       });
     }
 
-    // Level 1 & Level 2 core mechanic: advance timer, ballast & evaluate until completion
     if (!state.level1.hudFrozen) {
       state.level1.elapsedSec += dt;
-      const ballast = state.objects.cannonBallast;
-      if (ballast.active) {
-        ballast.position.x += ballast.vx * dt;
-        if (ballast.position.x >= LEVEL2_CONSTRAINTS.ballastMaxX) {
-          ballast.position.x = LEVEL2_CONSTRAINTS.ballastMaxX;
-          ballast.vx = -Math.abs(ballast.vx);
-        } else if (ballast.position.x <= LEVEL2_CONSTRAINTS.ballastMinX) {
-          ballast.position.x = LEVEL2_CONSTRAINTS.ballastMinX;
-          ballast.vx = Math.abs(ballast.vx);
-        }
-      }
       evaluateLevel1Mechanics();
     }
     updateHud();
@@ -1776,6 +1903,15 @@
    */
   function dispatchAction(actionName, payload) {
     if ((state.level1.completed || state.level1.failed) && actionName !== "resetDeck") {
+      return;
+    }
+    if (
+      actionName !== "resetDeck" &&
+      state.objects.cannonBallast.active &&
+      state.hazardCycle.phase === "active"
+    ) {
+      triggerBallastFailure();
+      updateHud();
       return;
     }
     state.input.lastAction = actionName;

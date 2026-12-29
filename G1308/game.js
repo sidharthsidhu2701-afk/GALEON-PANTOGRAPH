@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "13/20",
+    step: "14/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -62,17 +62,20 @@
     { u: 0.78, v: 0.78 },
   ];
 
-  // Separate Level 2 constraint configuration (does not affect Level 1)
+  // Separate Level 2 constraint & difficulty tuning configuration (does not affect Level 1)
   const LEVEL2_CONSTRAINTS = {
     requireMirrorLane: true,
-    timeLimitSec: 45,
-    ballastCycleSpeedPx: 95,
+    timeLimitSec: 32,
+    checkpointRadius: 8,
+    checkpointTolerancePx: 16,
+    tracerKeySpeedUV: 0.72,
+    ballastCycleSpeedPx: 110,
     ballastMinX: 318,
     ballastMaxX: 564,
     hazardSchedule: {
-      recoverySec: 2.2,
-      warningSec: 1.4,
-      activeSec: 1.2,
+      recoverySec: 2.0,
+      warningSec: 1.3,
+      activeSec: 1.1,
     },
     getActiveLane(angleDeg) {
       return Math.abs(angleDeg % 90) === 45 ? "lower" : "upper";
@@ -89,6 +92,9 @@
       mirrorsActive: false,
       ballastActive: false,
       timeLimitSec: null,
+      checkpointRadius: CONFIG.checkpointRadius,
+      checkpointTolerancePx: CONFIG.checkpointTolerancePx,
+      tracerKeySpeedUV: CONFIG.tracerKeySpeedUV,
       constraints: null,
       requiredScaleFactor: 1.0,
       startUV: { u: 0.22, v: 0.78 },
@@ -106,6 +112,9 @@
       mirrorsActive: true,
       ballastActive: true,
       timeLimitSec: LEVEL2_CONSTRAINTS.timeLimitSec,
+      checkpointRadius: LEVEL2_CONSTRAINTS.checkpointRadius,
+      checkpointTolerancePx: LEVEL2_CONSTRAINTS.checkpointTolerancePx,
+      tracerKeySpeedUV: LEVEL2_CONSTRAINTS.tracerKeySpeedUV,
       constraints: LEVEL2_CONSTRAINTS,
       requiredScaleFactor: 1.0,
       startUV: { u: 0.22, v: 0.34 },
@@ -192,13 +201,14 @@
 
   function createLevelCheckpoints(levelId) {
     const cfg = LEVELS[levelId] || LEVELS[1];
+    const radius = cfg.checkpointRadius || CONFIG.checkpointRadius;
     return cfg.checkpoints.map((cp) => ({
       id: cp.id,
       label: cp.label,
       lane: cp.lane,
       uv: { u: cp.uv.u, v: cp.uv.v },
       wallPos: zonePoint(ZONES.giantWall, cp.uv),
-      radius: CONFIG.checkpointRadius,
+      radius,
       deviationPx: Infinity,
       minDeviationPx: Infinity,
       cleared: false,
@@ -1341,8 +1351,9 @@
         ctx.stroke();
 
         // Deviation line between projected nib and active checkpoint
+        const tol = (LEVELS[state.currentLevel] || LEVELS[1]).checkpointTolerancePx || CONFIG.checkpointTolerancePx;
         ctx.strokeStyle =
-          state.level1.currentDeviationPx <= CONFIG.checkpointTolerancePx
+          state.level1.currentDeviationPx <= tol
             ? palette.completedGlow
             : palette.hazardGlow;
         ctx.lineWidth = 1.5;
@@ -1551,7 +1562,8 @@
         cp.credited = true;
         state.level1.creditedIds.add(cp.id);
         state.level1.creditCount += 1;
-        const precisionBonus = Math.max(0, Math.round(CONFIG.checkpointTolerancePx - dev)) * 5;
+        const tol = levelCfg.checkpointTolerancePx || CONFIG.checkpointTolerancePx;
+        const precisionBonus = Math.max(0, Math.round(tol - dev)) * 5;
         state.level1.score += 100 + precisionBonus;
         if (i > 0 && !state.tutorial.hintDismissed) {
           state.tutorial.hintDismissed = true;
@@ -1723,7 +1735,9 @@
 
     if (moveX !== 0 || moveY !== 0) {
       const len = Math.hypot(moveX, moveY);
-      const speed = CONFIG.tracerKeySpeedUV * dt;
+      const levelCfg = LEVELS[state.currentLevel] || LEVELS[1];
+      const keySpeed = levelCfg.tracerKeySpeedUV || CONFIG.tracerKeySpeedUV;
+      const speed = keySpeed * dt;
       dispatchAction("moveTracerDelta", {
         du: (moveX / len) * speed,
         dv: (moveY / len) * speed,

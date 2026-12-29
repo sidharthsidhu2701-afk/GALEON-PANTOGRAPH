@@ -126,9 +126,36 @@ body {
   transform: translateY(0);
 }
 
-.retry-btn:focus-visible {
+.retry-btn:focus-visible,
+.next-btn:focus-visible {
   outline: 2px solid var(--sea-glow);
   outline-offset: 2px;
+}
+
+.next-btn {
+  appearance: none;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--abyss-deep);
+  background: linear-gradient(135deg, #9ff7ec, var(--sea-glow));
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.next-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.next-btn[hidden],
+.hud-chip[hidden] {
+  display: none;
 }
 
 .playfield-stage {

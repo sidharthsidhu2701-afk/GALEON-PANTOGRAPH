@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "10/20",
+    step: "11/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -62,6 +62,43 @@
     { u: 0.78, v: 0.78 },
   ];
 
+  // Separate Level 1 & Level 2 configurations
+  const LEVELS = {
+    1: {
+      id: 1,
+      name: "Deck I · Tutorial",
+      subtitle: "Controlled Tutorial Room",
+      splitLanes: false,
+      mirrorsActive: false,
+      ballastActive: false,
+      timeLimitSec: null,
+      requiredScaleFactor: 1.0,
+      startUV: { u: 0.22, v: 0.78 },
+      checkpoints: [
+        { id: "cp-1", label: "Port Base", uv: { u: 0.22, v: 0.78 }, lane: "main" },
+        { id: "cp-2", label: "Mast Apex", uv: { u: 0.5, v: 0.22 }, lane: "main" },
+        { id: "cp-3", label: "Starboard Base", uv: { u: 0.78, v: 0.78 }, lane: "main" },
+      ],
+    },
+    2: {
+      id: 2,
+      name: "Deck II · Split Lanes",
+      subtitle: "Dual-Target Challenge",
+      splitLanes: true,
+      mirrorsActive: true,
+      ballastActive: true,
+      timeLimitSec: 45,
+      requiredScaleFactor: 1.0,
+      startUV: { u: 0.22, v: 0.34 },
+      checkpoints: [
+        { id: "l2-u1", label: "Upper Port", uv: { u: 0.25, v: 0.25 }, lane: "upper" },
+        { id: "l2-u2", label: "Upper Starboard", uv: { u: 0.75, v: 0.25 }, lane: "upper" },
+        { id: "l2-l1", label: "Lower Port", uv: { u: 0.25, v: 0.75 }, lane: "lower" },
+        { id: "l2-l2", label: "Lower Starboard", uv: { u: 0.75, v: 0.75 }, lane: "lower" },
+      ],
+    },
+  };
+
   const TUTORIAL = {
     startUV: { u: 0.22, v: 0.78 },
     targetUV: { u: 0.5, v: 0.22 },
@@ -104,12 +141,14 @@
 
   const hud = {
     stage: document.getElementById("hud-stage"),
+    mirror: document.getElementById("hud-mirror"),
     trace: document.getElementById("hud-trace"),
     score: document.getElementById("hud-score"),
     time: document.getElementById("hud-time"),
     deviation: document.getElementById("hud-deviation"),
     pointer: document.getElementById("hud-pointer"),
     status: document.getElementById("hud-status"),
+    next: document.getElementById("btn-next"),
     retry: document.getElementById("btn-retry"),
   };
 
@@ -132,19 +171,24 @@
     };
   }
 
-  function createLevel1Checkpoints() {
-    const labels = ["Port Base", "Mast Apex", "Starboard Base"];
-    return BLUEPRINT_SHAPE.map((uv, index) => ({
-      id: `cp-${index + 1}`,
-      label: labels[index],
-      uv: { u: uv.u, v: uv.v },
-      wallPos: zonePoint(ZONES.giantWall, uv),
+  function createLevelCheckpoints(levelId) {
+    const cfg = LEVELS[levelId] || LEVELS[1];
+    return cfg.checkpoints.map((cp) => ({
+      id: cp.id,
+      label: cp.label,
+      lane: cp.lane,
+      uv: { u: cp.uv.u, v: cp.uv.v },
+      wallPos: zonePoint(ZONES.giantWall, cp.uv),
       radius: CONFIG.checkpointRadius,
       deviationPx: Infinity,
       minDeviationPx: Infinity,
       cleared: false,
       credited: false,
     }));
+  }
+
+  function createLevel1Checkpoints() {
+    return createLevelCheckpoints(1);
   }
 
   function spriteBoundsOverlap(aPos, aRadius, bPos, bRadius) {
@@ -253,6 +297,7 @@
     dpr: 1,
     displayWidth: CONFIG.logicalWidth,
     displayHeight: CONFIG.logicalHeight,
+    currentLevel: 1,
     mirrorAngleDeg: 0,
     traceProgress: 0,
     switchCount: 0,
@@ -272,7 +317,7 @@
     },
     level1: {
       activeCheckpointIndex: 0,
-      checkpoints: createLevel1Checkpoints(),
+      checkpoints: createLevelCheckpoints(1),
       projectedUV: scaleAroundPivotUV(TUTORIAL.startUV, 1.0),
       projectedWallPos: zonePoint(ZONES.giantWall, TUTORIAL.startUV),
       currentDeviationPx: 0,
@@ -302,7 +347,11 @@
     frameCount: 0,
   };
 
-  function resetInteractiveObjects() {
+  function resetInteractiveObjects(levelOverride) {
+    const levelId = levelOverride || state.currentLevel || 1;
+    const levelCfg = LEVELS[levelId] || LEVELS[1];
+    state.currentLevel = levelCfg.id;
+
     for (const obj of Object.values(state.objects)) {
       const rv = obj.resetValue;
       obj.position = cloneData(rv.position);
@@ -316,18 +365,24 @@
       if (rv.vx !== undefined) obj.vx = rv.vx;
       if (rv.active !== undefined) obj.active = rv.active;
     }
+
+    // Apply level-specific opening start & hazard flags
+    state.objects.stylus.uv = cloneData(levelCfg.startUV);
+    state.objects.stylus.position = zonePoint(ZONES.miniTable, levelCfg.startUV);
+    state.objects.cannonBallast.active = levelCfg.ballastActive;
+
     state.selectedObjectId = null;
     state.draggingStylus = false;
     state.mirrorAngleDeg = state.objects.mirrorPanel.angleDeg;
     state.traceProgress = state.objects.blueprintTarget.traceProgress;
     state.switchCount = 0;
     state.tutorial.aligned = false;
-    state.tutorial.hintDismissed = false;
+    state.tutorial.hintDismissed = levelCfg.id !== 1;
     state.tutorial.successPulse = 0;
     state.level1.activeCheckpointIndex = 0;
-    state.level1.checkpoints = createLevel1Checkpoints();
-    state.level1.projectedUV = scaleAroundPivotUV(TUTORIAL.startUV, 1.0);
-    state.level1.projectedWallPos = zonePoint(ZONES.giantWall, TUTORIAL.startUV);
+    state.level1.checkpoints = createLevelCheckpoints(levelCfg.id);
+    state.level1.projectedUV = scaleAroundPivotUV(levelCfg.startUV, 1.0);
+    state.level1.projectedWallPos = zonePoint(ZONES.giantWall, levelCfg.startUV);
     state.level1.currentDeviationPx = 0;
     state.level1.creditCount = 0;
     state.level1.creditedIds = new Set();
@@ -338,6 +393,17 @@
     state.level1.failed = false;
     state.level1.resultStatus = "active";
     state.level1.resultReason = "";
+  }
+
+  function loadLevel(levelId) {
+    clearHeldInput();
+    resetInteractiveObjects(levelId);
+    state.bubbles = seedBubbles(22);
+    if (hud.status) {
+      hud.status.textContent = `${CONFIG.logicalWidth}×${CONFIG.logicalHeight} → ${state.displayWidth}×${state.displayHeight}px`;
+    }
+    updateHud();
+    console.info(`[${CONFIG.id}] Loaded Level ${state.currentLevel}: ${LEVELS[state.currentLevel].name}`);
   }
 
   function snapshotObjectsState() {
@@ -721,11 +787,15 @@
 
     ctx.font = "600 9.5px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle =
-      ballast.state === "selected" ? palette.selectedGlow : "rgba(148, 168, 180, 0.72)";
+      ballast.active
+        ? palette.hazardGlow
+        : ballast.state === "selected"
+          ? palette.selectedGlow
+          : "rgba(148, 168, 180, 0.72)";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ctx.fillText(
-      `BALLAST · ${ballast.state.toUpperCase()}`,
+      ballast.active ? "BALLAST · CYCLING" : `BALLAST · ${ballast.state.toUpperCase()}`,
       BALLAST_BAY.x + BALLAST_BAY.w - 10,
       BALLAST_BAY.y + BALLAST_BAY.h / 2
     );
@@ -871,6 +941,43 @@
 
   function drawBlueprintShape(zone, strokeWidth, glowProgress, targetObjState) {
     const { palette } = CONFIG;
+    const levelCfg = LEVELS[state.currentLevel] || LEVELS[1];
+
+    if (levelCfg.splitLanes) {
+      // Level 2 split-lane dual-target layout
+      const midY = zone.y + zone.h / 2;
+      ctx.save();
+      ctx.strokeStyle = palette.brass;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(zone.x, midY);
+      ctx.lineTo(zone.x + zone.w, midY);
+      ctx.stroke();
+
+      ctx.font = "700 9.5px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(105, 239, 224, 0.7)";
+      ctx.textAlign = "left";
+      ctx.fillText("UPPER LANE", zone.x + 10, zone.y + 16);
+      ctx.fillText("LOWER LANE", zone.x + 10, midY + 16);
+
+      const upperA = zonePoint(zone, { u: 0.25, v: 0.25 });
+      const upperB = zonePoint(zone, { u: 0.75, v: 0.25 });
+      const lowerA = zonePoint(zone, { u: 0.25, v: 0.75 });
+      const lowerB = zonePoint(zone, { u: 0.75, v: 0.75 });
+
+      ctx.strokeStyle = targetObjState === "completed" ? palette.completedGlow : palette.blueprintLine;
+      ctx.lineWidth = strokeWidth;
+      ctx.setLineDash(glowProgress >= 1 ? [] : [6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(upperA.x, upperA.y);
+      ctx.lineTo(upperB.x, upperB.y);
+      ctx.moveTo(lowerA.x, lowerA.y);
+      ctx.lineTo(lowerB.x, lowerB.y);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
     const pts = BLUEPRINT_SHAPE.map((uv) => zonePoint(zone, uv));
 
     ctx.save();
@@ -1520,17 +1627,22 @@
   }
 
   function updateHud() {
+    const levelCfg = LEVELS[state.currentLevel] || LEVELS[1];
     const totalCP = state.level1.checkpoints.length;
     const clearedCP = state.level1.creditCount;
 
     if (hud.stage) {
       if (state.level1.resultStatus === "won") {
-        hud.stage.textContent = "Deck I · Cleared";
+        hud.stage.textContent = `${levelCfg.name.split(" · ")[0]} · Cleared`;
       } else if (state.level1.resultStatus === "failed") {
-        hud.stage.textContent = "Deck I · Fault";
+        hud.stage.textContent = `${levelCfg.name.split(" · ")[0]} · Fault`;
       } else {
-        hud.stage.textContent = "Deck I · Tutorial";
+        hud.stage.textContent = levelCfg.name;
       }
+    }
+    if (hud.mirror) {
+      hud.mirror.hidden = !levelCfg.mirrorsActive;
+      hud.mirror.textContent = `Mirrors: ${state.mirrorAngleDeg}°`;
     }
     if (hud.trace) {
       hud.trace.textContent = `Goal: ${clearedCP}/${totalCP} (${Math.round(state.traceProgress)}%)`;
@@ -1539,12 +1651,21 @@
       hud.score.textContent = `Score: ${state.level1.score}`;
     }
     if (hud.time) {
-      const t = state.level1.elapsedSec.toFixed(1);
-      hud.time.textContent = state.level1.hudFrozen ? `Time: ${t}s (Locked)` : `Time: ${t}s`;
+      if (levelCfg.timeLimitSec) {
+        const rem = Math.max(0, levelCfg.timeLimitSec - state.level1.elapsedSec).toFixed(1);
+        hud.time.textContent = state.level1.hudFrozen ? `Left: ${rem}s (Locked)` : `Left: ${rem}s`;
+      } else {
+        const t = state.level1.elapsedSec.toFixed(1);
+        hud.time.textContent = state.level1.hudFrozen ? `Time: ${t}s (Locked)` : `Time: ${t}s`;
+      }
     }
     if (hud.deviation) {
       const dev = state.level1.currentDeviationPx;
       hud.deviation.textContent = Number.isFinite(dev) ? `Dev: ${dev.toFixed(1)}px` : "Dev: —";
+    }
+    if (hud.next) {
+      const showNext = state.currentLevel === 1 && state.level1.resultStatus === "won";
+      hud.next.hidden = !showNext;
     }
     if (hud.status && state.level1.resultReason) {
       hud.status.textContent = state.level1.resultReason;
@@ -1843,6 +1964,14 @@
       canvas.addEventListener("pointerleave", handlePointerLeave);
     }
 
+    if (hud.next) {
+      hud.next.addEventListener("click", () => {
+        if (state.currentLevel === 1 && state.level1.resultStatus === "won") {
+          loadLevel(2);
+        }
+      });
+    }
+
     if (hud.retry) {
       hud.retry.addEventListener("click", () => dispatchAction("resetDeck"));
     }
@@ -1862,9 +1991,11 @@
 
   window.G1308 = {
     CONFIG,
+    LEVELS,
     ZONES,
     INPUT_BINDINGS,
     state,
+    loadLevel,
     clientToLogical,
     verifyCorners,
     fitCanvasToWindow,

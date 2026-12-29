@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "15/20",
+    step: "16/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -366,6 +366,17 @@
       phaseElapsed: 0,
       cycleCount: 0,
     },
+    feedback: {
+      animStylusUV: cloneData(TUTORIAL.startUV),
+      animNibPos: zonePoint(ZONES.giantWall, TUTORIAL.startUV),
+      animMirrorDeg: 0,
+      successTimer: 0,
+      successPos: null,
+      invalidTimer: 0,
+      invalidPos: null,
+      invalidReason: "",
+      lastCueKind: "none",
+    },
     pointer: {
       clientX: 0,
       clientY: 0,
@@ -433,6 +444,15 @@
     state.hazardCycle.phase = "recovery";
     state.hazardCycle.phaseElapsed = 0;
     state.hazardCycle.cycleCount = 0;
+    state.feedback.animStylusUV = cloneData(levelCfg.startUV);
+    state.feedback.animNibPos = zonePoint(ZONES.giantWall, levelCfg.startUV);
+    state.feedback.animMirrorDeg = state.mirrorAngleDeg;
+    state.feedback.successTimer = 0;
+    state.feedback.successPos = null;
+    state.feedback.invalidTimer = 0;
+    state.feedback.invalidPos = null;
+    state.feedback.invalidReason = "";
+    state.feedback.lastCueKind = "none";
   }
 
   function loadLevel(levelId) {
@@ -959,7 +979,7 @@
     ctx.arc(0, 0, 25, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.rotate((mp.angleDeg * Math.PI) / 180);
+    ctx.rotate((state.feedback.animMirrorDeg * Math.PI) / 180);
     ctx.fillStyle = mp.state === "completed" ? "#7bece0" : "#5696ad";
     ctx.strokeStyle =
       mp.state === "selected"
@@ -1233,17 +1253,17 @@
     ctx.fillText(riggingDeck.label, riggingDeck.x + riggingDeck.w / 2, riggingDeck.y - 8);
     ctx.restore();
 
-    const miniStylus = stylus.position;
-    const wallNib = state.level1.projectedWallPos;
+    const miniStylus = zonePoint(miniTable, state.feedback.animStylusUV);
+    const wallNib = state.feedback.animNibPos;
 
     const anchor = { x: riggingDeck.x + 56, y: riggingDeck.y + 300 };
     const inputPin = {
-      x: riggingDeck.x + 68 + stylus.uv.u * 78,
-      y: riggingDeck.y + 112 + stylus.uv.v * 165,
+      x: riggingDeck.x + 68 + state.feedback.animStylusUV.u * 78,
+      y: riggingDeck.y + 112 + state.feedback.animStylusUV.v * 165,
     };
     const outputPin = {
-      x: riggingDeck.x + 190 + stylus.uv.u * 88 * scalePin.scaleFactor * 0.75,
-      y: riggingDeck.y + 72 + stylus.uv.v * 195,
+      x: riggingDeck.x + 190 + state.feedback.animStylusUV.u * 88 * scalePin.scaleFactor * 0.75,
+      y: riggingDeck.y + 72 + state.feedback.animStylusUV.v * 195,
     };
     const elbowA = solveTwoLinkElbow(anchor, inputPin, 128, 128, true);
     const elbowB = solveTwoLinkElbow(inputPin, outputPin, 108, 108, false);
@@ -1308,8 +1328,15 @@
     const targetObj = state.objects.blueprintTarget;
     const miniStart = zonePoint(miniTable, TUTORIAL.startUV);
     const miniTarget = zonePoint(miniTable, TUTORIAL.targetUV);
-    const miniStylus = stylus.position;
-    const wallNib = state.level1.projectedWallPos;
+    const miniStylus = zonePoint(miniTable, state.feedback.animStylusUV);
+    const shakeX =
+      state.feedback.invalidTimer > 0
+        ? Math.sin(time * 52) * 4 * state.feedback.invalidTimer
+        : 0;
+    const wallNib = {
+      x: state.feedback.animNibPos.x + shakeX,
+      y: state.feedback.animNibPos.y,
+    };
     const miniPivot = zonePoint(miniTable, CONFIG.fixedPivotUV);
     const wallPivot = zonePoint(giantWall, CONFIG.fixedPivotUV);
 
@@ -1461,6 +1488,46 @@
       ctx.arc(wallNib.x, wallNib.y, r, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    // Clear success outline on checkpoint clear
+    if (state.feedback.successTimer > 0 && state.feedback.successPos) {
+      const sp = state.feedback.successPos;
+      const t = state.feedback.successTimer;
+      const r = 12 + (1 - t) * 26;
+      ctx.strokeStyle = `rgba(78, 240, 200, ${t.toFixed(2)})`;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(250, 224, 158, ${t.toFixed(2)})`;
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, r + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Distinct invalid-action cue (crimson cross-ring + label)
+    if (state.feedback.invalidTimer > 0 && state.feedback.invalidPos) {
+      const ip = state.feedback.invalidPos;
+      const t = state.feedback.invalidTimer;
+      ctx.strokeStyle = `rgba(255, 95, 82, ${t.toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(ip.x, ip.y, 16 + (1 - t) * 10, 0, Math.PI * 2);
+      ctx.moveTo(ip.x - 9, ip.y - 9);
+      ctx.lineTo(ip.x + 9, ip.y + 9);
+      ctx.moveTo(ip.x + 9, ip.y - 9);
+      ctx.lineTo(ip.x - 9, ip.y + 9);
+      ctx.stroke();
+
+      if (state.feedback.invalidReason) {
+        ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = `rgba(255, 138, 122, ${t.toFixed(2)})`;
+        ctx.textAlign = "center";
+        ctx.fillText(state.feedback.invalidReason, ip.x, ip.y - 22);
+      }
+    }
     ctx.restore();
   }
 
@@ -1514,6 +1581,19 @@
       state.objects.linkageScale.scaleFactor = 1.0;
     }
     evaluateLevel1Mechanics();
+  }
+
+  function triggerSuccessFeedback(pos) {
+    state.feedback.successTimer = 1.0;
+    state.feedback.successPos = { x: pos.x, y: pos.y };
+    state.feedback.lastCueKind = "success";
+  }
+
+  function triggerInvalidFeedback(pos, reason) {
+    state.feedback.invalidTimer = 1.0;
+    state.feedback.invalidPos = { x: pos.x, y: pos.y };
+    state.feedback.invalidReason = reason;
+    state.feedback.lastCueKind = "invalid";
   }
 
   function resolveLevelResult(status, reason) {
@@ -1629,9 +1709,17 @@
         const tol = levelCfg.checkpointTolerancePx || CONFIG.checkpointTolerancePx;
         const precisionBonus = Math.max(0, Math.round(tol - dev)) * 5;
         state.level1.score += 100 + precisionBonus;
-        if (i > 0 && !state.tutorial.hintDismissed) {
-          state.tutorial.hintDismissed = true;
+        if (i > 0) {
+          triggerSuccessFeedback(cp.wallPos);
+          if (!state.tutorial.hintDismissed) {
+            state.tutorial.hintDismissed = true;
+          }
         }
+      } else if (inBoundsContact && !cp.cleared && (!validScaleState || !laneAllowed)) {
+        triggerInvalidFeedback(
+          cp.wallPos,
+          !validScaleState ? `Scale ${scaleFactor.toFixed(1)}x ≠ 1.0x` : "Lane blocked — toggle F"
+        );
       }
       if (cp.cleared) {
         clearedCount += 1;
@@ -1800,6 +1888,21 @@
 
     if (state.tutorial.successPulse > 0) {
       state.tutorial.successPulse = Math.max(0, state.tutorial.successPulse - dt * 1.4);
+    }
+
+    // Smoothly animate rigging-ballast pantograph motion & feedback cues
+    const lerp = Math.min(1, dt * 18);
+    state.feedback.animStylusUV.u += (state.objects.stylus.uv.u - state.feedback.animStylusUV.u) * lerp;
+    state.feedback.animStylusUV.v += (state.objects.stylus.uv.v - state.feedback.animStylusUV.v) * lerp;
+    state.feedback.animNibPos.x += (state.level1.projectedWallPos.x - state.feedback.animNibPos.x) * lerp;
+    state.feedback.animNibPos.y += (state.level1.projectedWallPos.y - state.feedback.animNibPos.y) * lerp;
+    state.feedback.animMirrorDeg += (state.mirrorAngleDeg - state.feedback.animMirrorDeg) * lerp;
+
+    if (state.feedback.successTimer > 0) {
+      state.feedback.successTimer = Math.max(0, state.feedback.successTimer - dt * 1.6);
+    }
+    if (state.feedback.invalidTimer > 0) {
+      state.feedback.invalidTimer = Math.max(0, state.feedback.invalidTimer - dt * 1.8);
     }
 
     for (const s of state.silt) {
@@ -1972,6 +2075,7 @@
       state.objects.cannonBallast.active &&
       state.hazardCycle.phase === "active"
     ) {
+      triggerInvalidFeedback(state.level1.projectedWallPos, "Ballast surge active");
       triggerBallastFailure();
       updateHud();
       return;

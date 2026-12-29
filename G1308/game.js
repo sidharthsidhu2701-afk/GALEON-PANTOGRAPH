@@ -4,14 +4,17 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "06/20",
+    step: "07/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
     mirrorStepDeg: 45,
     cornerSnapPx: 26,
     tutorialSnapPx: 24,
-    checkpointTolerancePx: 22,
+    nibRadius: 8,
+    checkpointRadius: 10,
+    checkpointTolerancePx: 18,
+    requiredScaleFactor: 1.0,
     fixedPivotUV: { u: 0.5, v: 0.5 },
     tracerKeySpeedUV: 0.65,
     maxDt: 0.05,
@@ -135,10 +138,16 @@
       label: labels[index],
       uv: { u: uv.u, v: uv.v },
       wallPos: zonePoint(ZONES.giantWall, uv),
+      radius: CONFIG.checkpointRadius,
       deviationPx: Infinity,
       minDeviationPx: Infinity,
       cleared: false,
+      credited: false,
     }));
+  }
+
+  function spriteBoundsOverlap(aPos, aRadius, bPos, bRadius) {
+    return Math.hypot(aPos.x - bPos.x, aPos.y - bPos.y) <= aRadius + bRadius;
   }
 
   function pointToMiniUV(x, y) {
@@ -266,6 +275,8 @@
       projectedUV: scaleAroundPivotUV(TUTORIAL.startUV, 1.0),
       projectedWallPos: zonePoint(ZONES.giantWall, TUTORIAL.startUV),
       currentDeviationPx: 0,
+      creditCount: 0,
+      creditedIds: new Set(),
       completed: false,
     },
     pointer: {
@@ -311,6 +322,8 @@
     state.level1.projectedUV = scaleAroundPivotUV(TUTORIAL.startUV, 1.0);
     state.level1.projectedWallPos = zonePoint(ZONES.giantWall, TUTORIAL.startUV);
     state.level1.currentDeviationPx = 0;
+    state.level1.creditCount = 0;
+    state.level1.creditedIds = new Set();
     state.level1.completed = false;
   }
 
@@ -348,11 +361,11 @@
   function hitTestObject(obj, x, y) {
     const { position, shape } = obj;
     if (shape.kind === "circle") {
-      return Math.hypot(x - position.x, y - position.y) <= shape.r + 8;
+      return Math.hypot(x - position.x, y - position.y) <= shape.r;
     }
     if (shape.kind === "rect") {
-      const hw = shape.w / 2 + 6;
-      const hh = shape.h / 2 + 6;
+      const hw = shape.w / 2;
+      const hh = shape.h / 2;
       return (
         x >= position.x - hw &&
         x <= position.x + hw &&
@@ -364,10 +377,10 @@
       const xs = shape.points.map((p) => p.x);
       const ys = shape.points.map((p) => p.y);
       return (
-        x >= Math.min(...xs) - 8 &&
-        x <= Math.max(...xs) + 8 &&
-        y >= Math.min(...ys) - 8 &&
-        y <= Math.max(...ys) + 8
+        x >= Math.min(...xs) &&
+        x <= Math.max(...xs) &&
+        y >= Math.min(...ys) &&
+        y <= Math.max(...ys)
       );
     }
     return false;
@@ -1272,6 +1285,9 @@
     state.level1.projectedUV = projectedUV;
     state.level1.projectedWallPos = wallPos;
 
+    // Exact logical state check: linkage scale must match required 1.0x ratio.
+    const validScaleState = Math.abs(scaleFactor - CONFIG.requiredScaleFactor) < 1e-6;
+
     let clearedCount = 0;
     let firstUncleared = -1;
 
@@ -1282,8 +1298,26 @@
       if (dev < cp.minDeviationPx) {
         cp.minDeviationPx = dev;
       }
-      if (!cp.cleared && dev <= CONFIG.checkpointTolerancePx) {
+
+      // Sprite bounds contact check + exact state check + double-credit prevention.
+      const inBoundsContact = spriteBoundsOverlap(
+        wallPos,
+        CONFIG.nibRadius,
+        cp.wallPos,
+        cp.radius
+      );
+
+      if (
+        inBoundsContact &&
+        validScaleState &&
+        !cp.cleared &&
+        !cp.credited &&
+        !state.level1.creditedIds.has(cp.id)
+      ) {
         cp.cleared = true;
+        cp.credited = true;
+        state.level1.creditedIds.add(cp.id);
+        state.level1.creditCount += 1;
         if (!state.tutorial.hintDismissed) {
           state.tutorial.hintDismissed = true;
         }
@@ -1726,6 +1760,8 @@
     verifyCorners,
     fitCanvasToWindow,
     scaleAroundPivotUV,
+    spriteBoundsOverlap,
+    hitTestObject,
     evaluateLevel1Mechanics,
     completeTutorialAlignment,
     toggleMirrorSwitch,

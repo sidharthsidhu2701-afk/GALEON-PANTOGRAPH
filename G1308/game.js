@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "17/20",
+    step: "20/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -140,6 +140,7 @@
     alignApex: ["Enter"],
     stepScale: ["KeyE"],
     toggleSwitch: ["KeyF"],
+    toggleMute: ["KeyM"],
     resetDeck: ["KeyR"],
   };
 
@@ -177,6 +178,7 @@
     pointer: document.getElementById("hud-pointer"),
     status: document.getElementById("hud-status"),
     next: document.getElementById("btn-next"),
+    mute: document.getElementById("btn-mute"),
     retry: document.getElementById("btn-retry"),
   };
 
@@ -2123,6 +2125,12 @@
       const showNext = state.currentLevel === 1 && state.level1.resultStatus === "won";
       hud.next.hidden = !showNext;
     }
+    if (hud.mute) {
+      hud.mute.textContent = state.audio.enabled ? "Sound: On (M)" : "Sound: Muted (M)";
+      if (hud.mute.classList) {
+        hud.mute.classList.toggle("is-muted", !state.audio.enabled);
+      }
+    }
     if (hud.status && state.level1.resultReason) {
       hud.status.textContent = state.level1.resultReason;
     }
@@ -2195,6 +2203,9 @@
         selectObject("mirrorSwitch");
         toggleMirrorSwitch();
         break;
+      case "toggleMute":
+        state.audio.enabled = !state.audio.enabled;
+        break;
       case "resetDeck":
         handleRetry();
         return;
@@ -2242,6 +2253,10 @@
     } else if (INPUT_BINDINGS.toggleSwitch.includes(code)) {
       ev.preventDefault();
       dispatchAction("toggleSwitch");
+    } else if (INPUT_BINDINGS.toggleMute.includes(code)) {
+      ev.preventDefault();
+      state.audio.enabled = !state.audio.enabled;
+      updateHud();
     } else if (INPUT_BINDINGS.resetDeck.includes(code)) {
       ev.preventDefault();
       dispatchAction("resetDeck");
@@ -2438,6 +2453,14 @@
         if (state.currentLevel === 1 && state.level1.resultStatus === "won") {
           loadLevel(2);
         }
+      });
+    }
+
+    if (hud.mute) {
+      hud.mute.addEventListener("click", () => {
+        unlockAudio();
+        state.audio.enabled = !state.audio.enabled;
+        updateHud();
       });
     }
 

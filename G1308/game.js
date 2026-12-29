@@ -4,13 +4,15 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "05/20",
+    step: "06/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
     mirrorStepDeg: 45,
     cornerSnapPx: 26,
     tutorialSnapPx: 24,
+    checkpointTolerancePx: 22,
+    fixedPivotUV: { u: 0.5, v: 0.5 },
     tracerKeySpeedUV: 0.65,
     maxDt: 0.05,
     palette: {
@@ -101,6 +103,7 @@
     stage: document.getElementById("hud-stage"),
     mirror: document.getElementById("hud-mirror"),
     trace: document.getElementById("hud-trace"),
+    deviation: document.getElementById("hud-deviation"),
     pointer: document.getElementById("hud-pointer"),
     status: document.getElementById("hud-status"),
     retry: document.getElementById("btn-retry"),
@@ -111,6 +114,31 @@
       x: zone.x + zone.w * uv.u,
       y: zone.y + zone.h * uv.v,
     };
+  }
+
+  /**
+   * Scales a normalized tracker UV coordinate around the fixed pivot
+   * and maps it onto the giant bulkhead wall.
+   */
+  function scaleAroundPivotUV(uv, scaleFactor) {
+    const p = CONFIG.fixedPivotUV;
+    return {
+      u: p.u + (uv.u - p.u) * scaleFactor,
+      v: p.v + (uv.v - p.v) * scaleFactor,
+    };
+  }
+
+  function createLevel1Checkpoints() {
+    const labels = ["Port Base", "Mast Apex", "Starboard Base"];
+    return BLUEPRINT_SHAPE.map((uv, index) => ({
+      id: `cp-${index + 1}`,
+      label: labels[index],
+      uv: { u: uv.u, v: uv.v },
+      wallPos: zonePoint(ZONES.giantWall, uv),
+      deviationPx: Infinity,
+      minDeviationPx: Infinity,
+      cleared: false,
+    }));
   }
 
   function pointToMiniUV(x, y) {
@@ -232,6 +260,14 @@
       hintDismissed: false,
       successPulse: 0,
     },
+    level1: {
+      activeCheckpointIndex: 0,
+      checkpoints: createLevel1Checkpoints(),
+      projectedUV: scaleAroundPivotUV(TUTORIAL.startUV, 1.0),
+      projectedWallPos: zonePoint(ZONES.giantWall, TUTORIAL.startUV),
+      currentDeviationPx: 0,
+      completed: false,
+    },
     pointer: {
       clientX: 0,
       clientY: 0,
@@ -270,6 +306,12 @@
     state.tutorial.aligned = false;
     state.tutorial.hintDismissed = false;
     state.tutorial.successPulse = 0;
+    state.level1.activeCheckpointIndex = 0;
+    state.level1.checkpoints = createLevel1Checkpoints();
+    state.level1.projectedUV = scaleAroundPivotUV(TUTORIAL.startUV, 1.0);
+    state.level1.projectedWallPos = zonePoint(ZONES.giantWall, TUTORIAL.startUV);
+    state.level1.currentDeviationPx = 0;
+    state.level1.completed = false;
   }
 
   function snapshotObjectsState() {
@@ -940,7 +982,7 @@
     ctx.restore();
 
     const miniStylus = stylus.position;
-    const wallNib = zonePoint(giantWall, stylus.uv);
+    const wallNib = state.level1.projectedWallPos;
 
     const anchor = { x: riggingDeck.x + 56, y: riggingDeck.y + 300 };
     const inputPin = {
@@ -1015,7 +1057,64 @@
     const miniStart = zonePoint(miniTable, TUTORIAL.startUV);
     const miniTarget = zonePoint(miniTable, TUTORIAL.targetUV);
     const miniStylus = stylus.position;
-    const wallNib = zonePoint(giantWall, stylus.uv);
+    const wallNib = state.level1.projectedWallPos;
+    const miniPivot = zonePoint(miniTable, CONFIG.fixedPivotUV);
+    const wallPivot = zonePoint(giantWall, CONFIG.fixedPivotUV);
+
+    // Fixed pivot crosshairs on both miniature table & giant wall
+    ctx.save();
+    ctx.strokeStyle = "rgba(212, 162, 77, 0.45)";
+    ctx.lineWidth = 1.25;
+    for (const pv of [miniPivot, wallPivot]) {
+      ctx.beginPath();
+      ctx.arc(pv.x, pv.y, 5, 0, Math.PI * 2);
+      ctx.moveTo(pv.x - 9, pv.y);
+      ctx.lineTo(pv.x + 9, pv.y);
+      ctx.moveTo(pv.x, pv.y - 9);
+      ctx.lineTo(pv.x, pv.y + 9);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Wall checkpoints & deviation readout
+    ctx.save();
+    for (let i = 0; i < state.level1.checkpoints.length; i += 1) {
+      const cp = state.level1.checkpoints[i];
+      const isNext = !cp.cleared && i === state.level1.activeCheckpointIndex;
+      ctx.fillStyle = cp.cleared
+        ? palette.completedGlow
+        : isNext
+          ? palette.selectedGlow
+          : "rgba(105, 239, 224, 0.45)";
+      ctx.strokeStyle = palette.outline;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cp.wallPos.x, cp.wallPos.y, cp.cleared ? 7 : isNext ? 8 : 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (isNext) {
+        ctx.strokeStyle = palette.selectedGlow;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cp.wallPos.x, cp.wallPos.y, 13 + Math.sin(time * 4) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Deviation line between projected nib and active checkpoint
+        ctx.strokeStyle =
+          state.level1.currentDeviationPx <= CONFIG.checkpointTolerancePx
+            ? palette.completedGlow
+            : palette.hazardGlow;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(wallNib.x, wallNib.y);
+        ctx.lineTo(cp.wallPos.x, cp.wallPos.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
 
     const pulse = 0.5 + 0.5 * Math.sin(time * 4.2);
     ctx.save();
@@ -1150,25 +1249,69 @@
   }
 
   function completeTutorialAlignment() {
-    if (state.tutorial.aligned) {
+    if (state.level1.completed) {
       return;
     }
+    // Snap to the next uncleared checkpoint
+    const nextIdx = state.level1.checkpoints.findIndex((cp) => !cp.cleared);
+    if (nextIdx !== -1) {
+      const targetCP = state.level1.checkpoints[nextIdx];
+      state.objects.stylus.uv = { u: targetCP.uv.u, v: targetCP.uv.v };
+      state.objects.stylus.position = zonePoint(ZONES.miniTable, targetCP.uv);
+      state.objects.linkageScale.scaleFactor = 1.0;
+    }
+    evaluateLevel1Mechanics();
+  }
+
+  function evaluateLevel1Mechanics() {
     const stylus = state.objects.stylus;
-    const targetObj = state.objects.blueprintTarget;
+    const scaleFactor = state.objects.linkageScale.scaleFactor;
+    const projectedUV = scaleAroundPivotUV(stylus.uv, scaleFactor);
+    const wallPos = zonePoint(ZONES.giantWall, projectedUV);
 
-    stylus.uv = { u: TUTORIAL.targetUV.u, v: TUTORIAL.targetUV.v };
-    stylus.position = zonePoint(ZONES.miniTable, stylus.uv);
-    stylus.state = "completed";
+    state.level1.projectedUV = projectedUV;
+    state.level1.projectedWallPos = wallPos;
 
-    targetObj.state = "completed";
-    targetObj.traceProgress = 100;
+    let clearedCount = 0;
+    let firstUncleared = -1;
 
-    state.tutorial.aligned = true;
-    state.tutorial.hintDismissed = true;
-    state.tutorial.successPulse = 1;
-    state.draggingStylus = false;
-    state.traceProgress = 100;
-    updateHud();
+    for (let i = 0; i < state.level1.checkpoints.length; i += 1) {
+      const cp = state.level1.checkpoints[i];
+      const dev = Math.hypot(wallPos.x - cp.wallPos.x, wallPos.y - cp.wallPos.y);
+      cp.deviationPx = dev;
+      if (dev < cp.minDeviationPx) {
+        cp.minDeviationPx = dev;
+      }
+      if (!cp.cleared && dev <= CONFIG.checkpointTolerancePx) {
+        cp.cleared = true;
+        if (!state.tutorial.hintDismissed) {
+          state.tutorial.hintDismissed = true;
+        }
+      }
+      if (cp.cleared) {
+        clearedCount += 1;
+      } else if (firstUncleared === -1) {
+        firstUncleared = i;
+      }
+    }
+
+    state.level1.activeCheckpointIndex =
+      firstUncleared === -1 ? state.level1.checkpoints.length - 1 : firstUncleared;
+
+    const activeCP = state.level1.checkpoints[state.level1.activeCheckpointIndex];
+    state.level1.currentDeviationPx = activeCP ? activeCP.deviationPx : 0;
+
+    state.traceProgress = Math.round((clearedCount / state.level1.checkpoints.length) * 100);
+    state.objects.blueprintTarget.traceProgress = state.traceProgress;
+
+    if (clearedCount === state.level1.checkpoints.length && !state.level1.completed) {
+      state.level1.completed = true;
+      state.tutorial.aligned = true;
+      state.tutorial.hintDismissed = true;
+      state.tutorial.successPulse = 1;
+      stylus.state = "completed";
+      state.objects.blueprintTarget.state = "completed";
+    }
   }
 
   function toggleMirrorSwitch() {
@@ -1222,6 +1365,10 @@
       });
     }
 
+    // Level 1 core mechanic: scale path around fixed pivot & measure checkpoint deviation
+    evaluateLevel1Mechanics();
+    updateHud();
+
     if (state.tutorial.successPulse > 0) {
       state.tutorial.successPulse = Math.max(0, state.tutorial.successPulse - dt * 1.4);
     }
@@ -1261,13 +1408,17 @@
 
   function updateHud() {
     if (hud.stage) {
-      hud.stage.textContent = state.tutorial.aligned ? "Deck I · Aligned" : "Deck I · Controls";
+      hud.stage.textContent = state.level1.completed ? "Deck I · Cleared" : "Deck I · Level 1";
     }
     if (hud.mirror) {
       hud.mirror.textContent = `Mirrors: ${state.mirrorAngleDeg}°`;
     }
     if (hud.trace) {
       hud.trace.textContent = `Trace: ${Math.round(state.traceProgress)}%`;
+    }
+    if (hud.deviation) {
+      const dev = state.level1.currentDeviationPx;
+      hud.deviation.textContent = Number.isFinite(dev) ? `Dev: ${dev.toFixed(1)}px` : "Dev: —";
     }
     if (hud.pointer) {
       if (state.pointer.inside) {
@@ -1574,6 +1725,8 @@
     clientToLogical,
     verifyCorners,
     fitCanvasToWindow,
+    scaleAroundPivotUV,
+    evaluateLevel1Mechanics,
     completeTutorialAlignment,
     toggleMirrorSwitch,
     selectObject,

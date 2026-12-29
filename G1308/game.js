@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "03/20",
+    step: "04/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -17,12 +17,10 @@
       waterTop: "#092131",
       waterMid: "#061522",
       waterBottom: "#030b13",
-      bgRib: "#121b22",
       bgTimber: "#1b1410",
       bgTimberDark: "#110c09",
       bgRope: "rgba(116, 108, 92, 0.34)",
       bgSeaweed: "rgba(14, 48, 52, 0.55)",
-      bgMetalDim: "#263038",
       // High-contrast interactive foreground
       brassDark: "#7b5723",
       brass: "#d4a24d",
@@ -36,8 +34,9 @@
       ivory: "#f4edd8",
       hintBg: "#122938",
       hazardDim: "#404952",
-      hazardDimLight: "#5a6672",
       hazardGlow: "#f08448",
+      selectedGlow: "#ffd166",
+      completedGlow: "#4ef0c8",
       textLight: "#ece4cf",
       textMuted: "#8da7b5",
     },
@@ -51,14 +50,12 @@
   };
 
   // Normalized blueprint crest vertices (0..1 inside panel inner area).
-  // Represents an astrolabe sail crest to trace from mini table to giant wall.
   const BLUEPRINT_SHAPE = [
     { u: 0.22, v: 0.78 },
     { u: 0.5, v: 0.22 },
     { u: 0.78, v: 0.78 },
   ];
 
-  // Tutorial first-interaction points in normalized mini-table coordinates.
   const TUTORIAL = {
     startUV: { u: 0.22, v: 0.78 },
     targetUV: { u: 0.5, v: 0.22 },
@@ -71,7 +68,6 @@
     { id: "BR", x: CONFIG.logicalWidth, y: CONFIG.logicalHeight, align: "right", base: "bottom" },
   ];
 
-  // Background portholes & inactive hazard placements (fixed, dormant in tutorial).
   const PORTHOLES = [
     { x: 152, y: 88, r: 22 },
     { x: 440, y: 66, r: 16 },
@@ -82,19 +78,6 @@
     y: 448,
     w: 286,
     h: 34,
-    ballX: 356,
-    ballY: 465,
-    ballR: 13,
-    active: false, // Later hazard — intentionally inactive in Step 03 tutorial room.
-  };
-
-  const MIRROR_PANEL = {
-    x: 598,
-    y: 122,
-    w: 20,
-    h: 64,
-    angleDeg: 0,
-    active: false, // Rotates 45° via switches in a later step.
   };
 
   const playfieldStage = document.getElementById("playfield-stage");
@@ -129,6 +112,90 @@
     };
   }
 
+  function cloneData(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function createInteractiveObjects() {
+    const stylusStart = zonePoint(ZONES.miniTable, TUTORIAL.startUV);
+    const wallPts = BLUEPRINT_SHAPE.map((uv) => zonePoint(ZONES.giantWall, uv));
+    const wallTarget = zonePoint(ZONES.giantWall, TUTORIAL.targetUV);
+
+    const defs = [
+      {
+        id: "stylus",
+        label: "Stylus",
+        position: { x: stylusStart.x, y: stylusStart.y },
+        shape: { kind: "circle", r: 10 },
+        state: "idle",
+        uv: { u: TUTORIAL.startUV.u, v: TUTORIAL.startUV.v },
+      },
+      {
+        id: "linkageScale",
+        label: "Rigging Scale",
+        position: { x: ZONES.riggingDeck.x + 150, y: ZONES.riggingDeck.y + 190 },
+        shape: { kind: "circle", r: 12 },
+        state: "idle",
+        scaleFactor: 1.0,
+      },
+      {
+        id: "mirrorSwitch",
+        label: "Deck Switch",
+        position: { x: 556, y: 124 },
+        shape: { kind: "rect", w: 32, h: 36 },
+        state: "idle",
+        toggled: false,
+      },
+      {
+        id: "mirrorPanel",
+        label: "Mirror Panel",
+        position: { x: 608, y: 154 },
+        shape: { kind: "rect", w: 14, h: 54 },
+        state: "idle",
+        angleDeg: 0,
+      },
+      {
+        id: "blueprintTarget",
+        label: "Bulkhead Crest",
+        position: { x: wallTarget.x, y: wallTarget.y },
+        shape: { kind: "polygon", points: wallPts },
+        state: "idle",
+        traceProgress: 0,
+      },
+      {
+        id: "cannonBallast",
+        label: "Cannon Ballast",
+        position: { x: 356, y: 465 },
+        shape: { kind: "circle", r: 13 },
+        state: "idle",
+        vx: 0,
+        active: false,
+      },
+    ];
+
+    const map = {};
+    for (const def of defs) {
+      const resetSnapshot = {
+        position: cloneData(def.position),
+        shape: cloneData(def.shape),
+        state: def.state,
+      };
+      if (def.uv !== undefined) resetSnapshot.uv = cloneData(def.uv);
+      if (def.scaleFactor !== undefined) resetSnapshot.scaleFactor = def.scaleFactor;
+      if (def.toggled !== undefined) resetSnapshot.toggled = def.toggled;
+      if (def.angleDeg !== undefined) resetSnapshot.angleDeg = def.angleDeg;
+      if (def.traceProgress !== undefined) resetSnapshot.traceProgress = def.traceProgress;
+      if (def.vx !== undefined) resetSnapshot.vx = def.vx;
+      if (def.active !== undefined) resetSnapshot.active = def.active;
+
+      map[def.id] = {
+        ...def,
+        resetValue: resetSnapshot,
+      };
+    }
+    return map;
+  }
+
   const state = {
     time: 0,
     lastTimestamp: 0,
@@ -140,16 +207,13 @@
     traceProgress: 0,
     switchCount: 0,
     retryCount: 0,
+    selectedObjectId: null,
     draggingStylus: false,
+    objects: createInteractiveObjects(),
     tutorial: {
-      stylusUV: { u: TUTORIAL.startUV.u, v: TUTORIAL.startUV.v },
       aligned: false,
       hintDismissed: false,
       successPulse: 0,
-    },
-    hazards: {
-      ballastActive: false,
-      mirrorsActive: false,
     },
     pointer: {
       clientX: 0,
@@ -166,6 +230,89 @@
     silt: [],
     frameCount: 0,
   };
+
+  function resetInteractiveObjects() {
+    for (const obj of Object.values(state.objects)) {
+      const rv = obj.resetValue;
+      obj.position = cloneData(rv.position);
+      obj.shape = cloneData(rv.shape);
+      obj.state = rv.state;
+      if (rv.uv !== undefined) obj.uv = cloneData(rv.uv);
+      if (rv.scaleFactor !== undefined) obj.scaleFactor = rv.scaleFactor;
+      if (rv.toggled !== undefined) obj.toggled = rv.toggled;
+      if (rv.angleDeg !== undefined) obj.angleDeg = rv.angleDeg;
+      if (rv.traceProgress !== undefined) obj.traceProgress = rv.traceProgress;
+      if (rv.vx !== undefined) obj.vx = rv.vx;
+      if (rv.active !== undefined) obj.active = rv.active;
+    }
+    state.selectedObjectId = null;
+    state.draggingStylus = false;
+    state.mirrorAngleDeg = state.objects.mirrorPanel.angleDeg;
+    state.traceProgress = state.objects.blueprintTarget.traceProgress;
+    state.switchCount = 0;
+    state.tutorial.aligned = false;
+    state.tutorial.hintDismissed = false;
+    state.tutorial.successPulse = 0;
+  }
+
+  function snapshotObjectsState() {
+    const out = {};
+    for (const [id, obj] of Object.entries(state.objects)) {
+      out[id] = {
+        position: cloneData(obj.position),
+        shape: cloneData(obj.shape),
+        state: obj.state,
+        uv: obj.uv ? cloneData(obj.uv) : undefined,
+        scaleFactor: obj.scaleFactor,
+        toggled: obj.toggled,
+        angleDeg: obj.angleDeg,
+        traceProgress: obj.traceProgress,
+        vx: obj.vx,
+        active: obj.active,
+      };
+    }
+    return out;
+  }
+
+  const OPENING_SNAPSHOT = snapshotObjectsState();
+
+  function selectObject(targetId) {
+    state.selectedObjectId = targetId;
+    for (const [id, obj] of Object.entries(state.objects)) {
+      if (obj.state === "completed") {
+        continue;
+      }
+      obj.state = id === targetId ? "selected" : "idle";
+    }
+  }
+
+  function hitTestObject(obj, x, y) {
+    const { position, shape } = obj;
+    if (shape.kind === "circle") {
+      return Math.hypot(x - position.x, y - position.y) <= shape.r + 8;
+    }
+    if (shape.kind === "rect") {
+      const hw = shape.w / 2 + 6;
+      const hh = shape.h / 2 + 6;
+      return (
+        x >= position.x - hw &&
+        x <= position.x + hw &&
+        y >= position.y - hh &&
+        y <= position.y + hh
+      );
+    }
+    if (shape.kind === "polygon") {
+      const xs = shape.points.map((p) => p.x);
+      const ys = shape.points.map((p) => p.y);
+      return (
+        x >= Math.min(...xs) - 8 &&
+        x <= Math.max(...xs) + 8 &&
+        y >= Math.min(...ys) - 8 &&
+        y <= Math.max(...ys) + 8
+      );
+    }
+    return false;
+  }
 
   function seedBubbles(count) {
     const list = [];
@@ -271,6 +418,46 @@
     }
   }
 
+  function stateColors(objState) {
+    const { palette } = CONFIG;
+    if (objState === "completed") {
+      return {
+        ring: palette.completedGlow,
+        fill: palette.blueprintGlow,
+        badge: "DONE",
+      };
+    }
+    if (objState === "selected") {
+      return {
+        ring: palette.selectedGlow,
+        fill: palette.brassBright,
+        badge: "SEL",
+      };
+    }
+    return {
+      ring: null,
+      fill: palette.brass,
+      badge: null,
+    };
+  }
+
+  function drawStateRing(x, y, radius, objState) {
+    const colors = stateColors(objState);
+    if (!colors.ring) {
+      return;
+    }
+    ctx.save();
+    ctx.strokeStyle = colors.ring;
+    ctx.lineWidth = objState === "completed" ? 2.6 : 2.2;
+    if (objState === "selected") {
+      ctx.setLineDash([4, 3]);
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawBackground(time) {
     const { logicalWidth: W, logicalHeight: H, palette } = CONFIG;
 
@@ -281,7 +468,6 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle horizontal deck wall planking (low contrast so foreground pops).
     ctx.save();
     ctx.strokeStyle = "rgba(0, 0, 0, 0.28)";
     ctx.lineWidth = 1;
@@ -292,7 +478,6 @@
       ctx.stroke();
     }
 
-    // Muted curved galleon ribs receding in the background.
     for (let x = 22; x < W; x += 116) {
       ctx.fillStyle = "rgba(17, 13, 10, 0.56)";
       ctx.fillRect(x, 42, 20, H - 94);
@@ -300,7 +485,6 @@
       ctx.fillRect(x + 2, 42, 3, H - 94);
     }
 
-    // Murky distant portholes showing pelagic depth.
     for (const ph of PORTHOLES) {
       const pGrad = ctx.createRadialGradient(ph.x - 4, ph.y - 4, 2, ph.x, ph.y, ph.r);
       pGrad.addColorStop(0, "rgba(72, 174, 182, 0.28)");
@@ -313,16 +497,8 @@
       ctx.strokeStyle = "rgba(92, 74, 48, 0.55)";
       ctx.lineWidth = 4;
       ctx.stroke();
-
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(ph.x - ph.r + 3, ph.y);
-      ctx.lineTo(ph.x + ph.r - 3, ph.y);
-      ctx.stroke();
     }
 
-    // Soft underwater caustic light shafts from upper deck grates.
     for (let i = 0; i < 4; i += 1) {
       const baseX = 115 + i * 215 + Math.sin(time * 0.28 + i * 1.4) * 16;
       const shaftGrad = ctx.createLinearGradient(baseX, 0, baseX + 95, H * 0.85);
@@ -338,22 +514,19 @@
       ctx.fill();
     }
 
-    // Background hanging ropes and drifting kelp silhouettes (low contrast).
     ctx.strokeStyle = palette.bgRope;
     ctx.lineWidth = 2;
-    const ropes = [
+    for (const [x1, y1, x2, y2] of [
       [274, 44, 270, 148],
       [608, 44, 610, 118],
       [888, 44, 898, 128],
-    ];
-    for (const [x1, y1, x2, y2] of ropes) {
+    ]) {
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.quadraticCurveTo((x1 + x2) / 2 + Math.sin(time * 0.8 + x1) * 4, (y1 + y2) / 2, x2, y2);
       ctx.stroke();
     }
 
-    // Subtle kelp fronds along far lower edges.
     ctx.fillStyle = palette.bgSeaweed;
     const frondBases = [14, 28, 934, 948];
     for (let i = 0; i < frondBases.length; i += 1) {
@@ -367,7 +540,6 @@
       ctx.fill();
     }
 
-    // Ceiling & floor timber beams.
     ctx.fillStyle = palette.bgTimberDark;
     ctx.fillRect(0, 0, W, 38);
     ctx.fillRect(0, H - 52, W, 52);
@@ -385,7 +557,6 @@
       ctx.stroke();
     }
 
-    // Muted ceiling rivets.
     ctx.fillStyle = "rgba(160, 124, 64, 0.48)";
     for (let x = 24; x < W; x += 48) {
       ctx.beginPath();
@@ -394,7 +565,6 @@
       ctx.fill();
     }
 
-    // Gentle edge vignette to draw focus inward to interactive deck zones.
     const vig = ctx.createRadialGradient(W / 2, H / 2, 230, W / 2, H / 2, 620);
     vig.addColorStop(0, "rgba(0, 0, 0, 0)");
     vig.addColorStop(1, "rgba(2, 7, 12, 0.5)");
@@ -422,10 +592,12 @@
     ctx.restore();
   }
 
-  function drawInactiveHazards() {
+  function drawCannonBallastObject() {
     const { palette } = CONFIG;
+    const ballast = state.objects.cannonBallast;
+    const { x, y } = ballast.position;
+    const r = ballast.shape.r;
 
-    // 1) Stowed / locked cannon ballast carriage beneath rigging deck (future hazard).
     ctx.save();
     ctx.fillStyle = "rgba(8, 13, 18, 0.72)";
     ctx.fillRect(BALLAST_BAY.x, BALLAST_BAY.y, BALLAST_BAY.w, BALLAST_BAY.h);
@@ -433,7 +605,6 @@
     ctx.lineWidth = 1.5;
     ctx.strokeRect(BALLAST_BAY.x, BALLAST_BAY.y, BALLAST_BAY.w, BALLAST_BAY.h);
 
-    // Rail grooves (inactive, dull iron).
     ctx.strokeStyle = "rgba(104, 118, 130, 0.35)";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -443,60 +614,117 @@
     ctx.lineTo(BALLAST_BAY.x + BALLAST_BAY.w - 12, BALLAST_BAY.y + 23);
     ctx.stroke();
 
-    // Resting cast-iron ballast sphere locked in chock clamp.
-    ctx.fillStyle = palette.hazardDim;
+    drawStateRing(x, y, r + 6, ballast.state);
+
+    ctx.fillStyle =
+      ballast.state === "selected"
+        ? "#6b7986"
+        : ballast.state === "completed"
+          ? "#4b8b87"
+          : palette.hazardDim;
     ctx.beginPath();
-    ctx.arc(BALLAST_BAY.ballX, BALLAST_BAY.ballY, BALLAST_BAY.ballR, 0, Math.PI * 2);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = palette.outline;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    ctx.fillStyle = "rgba(155, 175, 190, 0.25)";
+    ctx.fillStyle = "rgba(215, 230, 240, 0.25)";
     ctx.beginPath();
-    ctx.arc(BALLAST_BAY.ballX - 4, BALLAST_BAY.ballY - 4, 4, 0, Math.PI * 2);
+    ctx.arc(x - 4, y - 4, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Locking clamp bracket.
-    ctx.strokeStyle = "rgba(150, 130, 92, 0.55)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(BALLAST_BAY.ballX - 17, BALLAST_BAY.ballY - 12, 34, 24);
-
     ctx.font = "600 9.5px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillStyle = "rgba(148, 168, 180, 0.65)";
+    ctx.fillStyle =
+      ballast.state === "selected" ? palette.selectedGlow : "rgba(148, 168, 180, 0.72)";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ctx.fillText(
-      "BALLAST RAIL · LOCKED (INACTIVE)",
+      `BALLAST · ${ballast.state.toUpperCase()}`,
       BALLAST_BAY.x + BALLAST_BAY.w - 10,
       BALLAST_BAY.y + BALLAST_BAY.h / 2
     );
     ctx.restore();
+  }
 
-    // 2) Dormant mirror panel bezel between rigging deck and bulkhead wall.
+  function drawMirrorAndSwitchObjects() {
+    const { palette } = CONFIG;
+    const sw = state.objects.mirrorSwitch;
+    const mp = state.objects.mirrorPanel;
+
+    // 1) Deck toggle switch
     ctx.save();
-    const mx = MIRROR_PANEL.x + MIRROR_PANEL.w / 2;
-    const my = MIRROR_PANEL.y + MIRROR_PANEL.h / 2;
-    ctx.translate(mx, my);
+    const sx = sw.position.x;
+    const sy = sw.position.y;
+    const hw = sw.shape.w / 2;
+    const hh = sw.shape.h / 2;
 
-    // 45-degree tick ring (muted to signal locked/inactive in tutorial).
-    ctx.strokeStyle = "rgba(140, 162, 174, 0.26)";
-    ctx.lineWidth = 1.25;
+    drawStateRing(sx, sy, 23, sw.state);
+
+    ctx.fillStyle = "#162430";
+    ctx.strokeStyle =
+      sw.state === "selected"
+        ? palette.selectedGlow
+        : sw.state === "completed"
+          ? palette.completedGlow
+          : palette.brass;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.roundRect(sx - hw, sy - hh, sw.shape.w, sw.shape.h, 6);
+    ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "rgba(52, 82, 98, 0.55)";
-    ctx.strokeStyle = "rgba(150, 130, 92, 0.55)";
-    ctx.lineWidth = 2;
-    ctx.fillRect(-5, -24, 10, 48);
-    ctx.strokeRect(-5, -24, 10, 48);
+    // Lever arm pivots up/down when toggled
+    const leverY = sw.toggled ? sy - 8 : sy + 8;
+    ctx.strokeStyle = palette.brassBright;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx, leverY);
+    ctx.stroke();
 
-    ctx.font = "600 8.5px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillStyle = "rgba(148, 168, 180, 0.65)";
+    ctx.fillStyle = sw.toggled ? palette.completedGlow : palette.hazardGlow;
+    ctx.beginPath();
+    ctx.arc(sx, leverY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = "700 8.5px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = palette.textLight;
     ctx.textAlign = "center";
-    ctx.fillText("MIRROR", 0, -33);
-    ctx.fillText("0° IDLE", 0, 38);
+    ctx.fillText("SWITCH", sx, sy - hh - 6);
+    ctx.restore();
+
+    // 2) Rotating 45° mirror panel
+    ctx.save();
+    const mx = mp.position.x;
+    const my = mp.position.y;
+    drawStateRing(mx, my, 30, mp.state);
+
+    ctx.translate(mx, my);
+    ctx.strokeStyle = "rgba(140, 162, 174, 0.3)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 25, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.rotate((mp.angleDeg * Math.PI) / 180);
+    ctx.fillStyle = mp.state === "completed" ? "#7bece0" : "#5696ad";
+    ctx.strokeStyle =
+      mp.state === "selected"
+        ? palette.selectedGlow
+        : mp.state === "completed"
+          ? palette.completedGlow
+          : palette.brass;
+    ctx.lineWidth = 2;
+    ctx.fillRect(-mp.shape.w / 2, -mp.shape.h / 2, mp.shape.w, mp.shape.h);
+    ctx.strokeRect(-mp.shape.w / 2, -mp.shape.h / 2, mp.shape.w, mp.shape.h);
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = "600 8.5px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = mp.state === "selected" ? palette.selectedGlow : palette.textMuted;
+    ctx.textAlign = "center";
+    ctx.fillText(`${mp.angleDeg}°`, mx, my + 38);
     ctx.restore();
   }
 
@@ -504,14 +732,12 @@
     const { palette } = CONFIG;
 
     ctx.save();
-    // Drop shadow separates usable panel clearly from deep sunken background.
     ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
     ctx.fillRect(zone.x + 5, zone.y + 6, zone.w, zone.h);
 
     ctx.fillStyle = palette.blueprintBg;
     ctx.fillRect(zone.x, zone.y, zone.w, zone.h);
 
-    // Blueprint drafting grid.
     ctx.strokeStyle = palette.blueprintGrid;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -525,7 +751,6 @@
     }
     ctx.stroke();
 
-    // Brass rim with dark outer keyline for strong figure-ground contrast.
     ctx.strokeStyle = palette.outline;
     ctx.lineWidth = 5;
     ctx.strokeRect(zone.x, zone.y, zone.w, zone.h);
@@ -534,20 +759,17 @@
     ctx.lineWidth = 2.5;
     ctx.strokeRect(zone.x, zone.y, zone.w, zone.h);
 
-    // Corner brass gussets.
     ctx.fillStyle = palette.brassBright;
     const b = 9;
-    const corners = [
+    for (const [cx, cy] of [
       [zone.x, zone.y],
       [zone.x + zone.w - b, zone.y],
       [zone.x, zone.y + zone.h - b],
       [zone.x + zone.w - b, zone.y + zone.h - b],
-    ];
-    for (const [cx, cy] of corners) {
+    ]) {
       ctx.fillRect(cx, cy, b, b);
     }
 
-    // Header label plate.
     ctx.font = "700 10.5px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle = palette.brassBright;
     ctx.textAlign = "center";
@@ -562,13 +784,17 @@
     ctx.restore();
   }
 
-  function drawBlueprintShape(zone, strokeWidth, glowProgress) {
+  function drawBlueprintShape(zone, strokeWidth, glowProgress, targetObjState) {
     const { palette } = CONFIG;
     const pts = BLUEPRINT_SHAPE.map((uv) => zonePoint(zone, uv));
 
     ctx.save();
-    // Base dashed drafting guide.
-    ctx.strokeStyle = glowProgress >= 1 ? palette.blueprintGlow : palette.blueprintLine;
+    ctx.strokeStyle =
+      targetObjState === "completed"
+        ? palette.completedGlow
+        : targetObjState === "selected"
+          ? palette.selectedGlow
+          : palette.blueprintLine;
     ctx.lineWidth = strokeWidth;
     ctx.setLineDash(glowProgress >= 1 ? [] : [6, 5]);
     ctx.beginPath();
@@ -579,7 +805,6 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Active traced leg from vertex 0 -> current stylus/target progress.
     if (glowProgress > 0) {
       ctx.strokeStyle = palette.brassBright;
       ctx.lineWidth = strokeWidth + 1.5;
@@ -599,7 +824,6 @@
       ctx.stroke();
     }
 
-    // Center keel crossbar for nautical astrolabe feel.
     ctx.shadowBlur = 0;
     ctx.strokeStyle = "rgba(105, 239, 224, 0.35)";
     ctx.lineWidth = 1.25;
@@ -634,7 +858,6 @@
     ctx.save();
     ctx.lineCap = "round";
 
-    // Dark outline for high contrast against deep galleon background.
     ctx.strokeStyle = palette.outline;
     ctx.lineWidth = width + 4;
     ctx.beginPath();
@@ -642,7 +865,6 @@
     ctx.lineTo(p2.x, p2.y);
     ctx.stroke();
 
-    // Main burnished brass bar.
     ctx.strokeStyle = palette.brass;
     ctx.lineWidth = width;
     ctx.beginPath();
@@ -650,7 +872,6 @@
     ctx.lineTo(p2.x, p2.y);
     ctx.stroke();
 
-    // Specular edge highlight.
     ctx.strokeStyle = palette.brassBright;
     ctx.lineWidth = Math.max(1.4, width * 0.25);
     ctx.beginPath();
@@ -683,8 +904,9 @@
   function drawRiggingAndPantograph() {
     const { palette } = CONFIG;
     const { miniTable, riggingDeck, giantWall } = ZONES;
+    const stylus = state.objects.stylus;
+    const scalePin = state.objects.linkageScale;
 
-    // Subtle recessed rigging deck bay (darker midground behind bright brass arms).
     ctx.save();
     ctx.fillStyle = "rgba(5, 14, 22, 0.56)";
     ctx.fillRect(riggingDeck.x, riggingDeck.y, riggingDeck.w, riggingDeck.h);
@@ -700,24 +922,25 @@
     ctx.fillText(riggingDeck.label, riggingDeck.x + riggingDeck.w / 2, riggingDeck.y - 8);
     ctx.restore();
 
-    // Compute live linked positions from the miniature stylus.
-    const miniStylus = zonePoint(miniTable, state.tutorial.stylusUV);
-    const wallNib = zonePoint(giantWall, state.tutorial.stylusUV);
+    const miniStylus = stylus.position;
+    const wallNib = zonePoint(giantWall, stylus.uv);
 
-    // Anchor pedestal inside rigging deck.
     const anchor = { x: riggingDeck.x + 56, y: riggingDeck.y + 300 };
     const inputPin = {
-      x: riggingDeck.x + 68 + state.tutorial.stylusUV.u * 78,
-      y: riggingDeck.y + 112 + state.tutorial.stylusUV.v * 165,
+      x: riggingDeck.x + 68 + stylus.uv.u * 78,
+      y: riggingDeck.y + 112 + stylus.uv.v * 165,
     };
     const outputPin = {
-      x: riggingDeck.x + 190 + state.tutorial.stylusUV.u * 88,
-      y: riggingDeck.y + 72 + state.tutorial.stylusUV.v * 195,
+      x: riggingDeck.x + 190 + stylus.uv.u * 88 * scalePin.scaleFactor * 0.75,
+      y: riggingDeck.y + 72 + stylus.uv.v * 195,
     };
     const elbowA = solveTwoLinkElbow(anchor, inputPin, 128, 128, true);
     const elbowB = solveTwoLinkElbow(inputPin, outputPin, 108, 108, false);
 
-    // Translucent cyan optical guide cables connecting mini stylus -> rig -> wall nib.
+    // Sync linkageScale interactive object position to elbowB/collar center
+    scalePin.position.x = (inputPin.x + outputPin.x) / 2;
+    scalePin.position.y = (inputPin.y + outputPin.y) / 2;
+
     ctx.save();
     ctx.strokeStyle = state.tutorial.aligned
       ? "rgba(184, 255, 246, 0.85)"
@@ -733,41 +956,10 @@
     ctx.setLineDash([]);
     ctx.restore();
 
-    // Upper ceiling pulley wheel above the anchor linkage.
-    ctx.save();
-    const pulley = { x: riggingDeck.x + 152, y: riggingDeck.y + 22 };
-    ctx.strokeStyle = palette.outline;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(pulley.x, pulley.y, 11, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = palette.brass;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(pulley.x, pulley.y + 11);
-    ctx.lineTo(elbowB.x, elbowB.y);
-    ctx.strokeStyle = "rgba(212, 162, 77, 0.35)";
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.restore();
-
-    // High-contrast linked brass pantograph bars.
     drawBrassArm(anchor, elbowA, 8);
     drawBrassArm(elbowA, inputPin, 7);
     drawBrassArm(inputPin, elbowB, 7);
     drawBrassArm(elbowB, outputPin, 7);
-
-    // Brass mounting plate at fixed anchor.
-    ctx.save();
-    ctx.fillStyle = palette.brassDark;
-    ctx.strokeStyle = palette.outline;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(anchor.x - 16, anchor.y - 10, 32, 24, 5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
 
     drawPivotPin(anchor, 6.5, palette.brassBright);
     drawPivotPin(elbowA, 5.5, palette.brassBright);
@@ -775,17 +967,25 @@
     drawPivotPin(elbowB, 5.5, palette.brassBright);
     drawPivotPin(outputPin, 6.5, palette.blueprintGlow);
 
-    // Tutorial room badge inside upper rigging deck (stays out of arm sweep).
+    // Interactive linkageScale collar handle with distinct idle/selected/completed ring
+    drawStateRing(scalePin.position.x, scalePin.position.y, scalePin.shape.r + 5, scalePin.state);
+    drawPivotPin(
+      scalePin.position,
+      8,
+      scalePin.state === "completed"
+        ? palette.completedGlow
+        : scalePin.state === "selected"
+          ? palette.selectedGlow
+          : palette.brassBright
+    );
     ctx.save();
-    ctx.font = "700 10.5px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillStyle = state.tutorial.aligned ? palette.blueprintGlow : palette.textMuted;
+    ctx.font = "700 9px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = scalePin.state === "selected" ? palette.selectedGlow : palette.textMuted;
     ctx.textAlign = "center";
     ctx.fillText(
-      state.tutorial.aligned
-        ? "ALIGNMENT LOCKED · READY FOR NEXT MECHANIC"
-        : "TUTORIAL ROOM · HAZARDS DORMANT",
-      riggingDeck.x + riggingDeck.w / 2,
-      riggingDeck.y + riggingDeck.h - 14
+      `SCALE ${scalePin.scaleFactor.toFixed(1)}x`,
+      scalePin.position.x,
+      scalePin.position.y + 22
     );
     ctx.restore();
   }
@@ -793,16 +993,16 @@
   function drawInteractiveNodes(time) {
     const { palette } = CONFIG;
     const { miniTable, giantWall } = ZONES;
+    const stylus = state.objects.stylus;
+    const targetObj = state.objects.blueprintTarget;
     const miniStart = zonePoint(miniTable, TUTORIAL.startUV);
     const miniTarget = zonePoint(miniTable, TUTORIAL.targetUV);
-    const miniStylus = zonePoint(miniTable, state.tutorial.stylusUV);
-    const wallNib = zonePoint(giantWall, state.tutorial.stylusUV);
+    const miniStylus = stylus.position;
+    const wallNib = zonePoint(giantWall, stylus.uv);
 
-    // Target apex ring on miniature blueprint.
     const pulse = 0.5 + 0.5 * Math.sin(time * 4.2);
     ctx.save();
     if (!state.tutorial.aligned) {
-      // Guiding dashed trajectory arrow before first alignment succeeds.
       ctx.strokeStyle = `rgba(250, 224, 158, ${(0.45 + pulse * 0.4).toFixed(2)})`;
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 4]);
@@ -812,7 +1012,6 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Pulsing halo around the first interaction target apex.
       ctx.strokeStyle = `rgba(105, 239, 224, ${(0.35 + pulse * 0.55).toFixed(2)})`;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -820,8 +1019,8 @@
       ctx.stroke();
     }
 
-    // Apex target jewel.
-    ctx.fillStyle = state.tutorial.aligned ? palette.blueprintGlow : palette.brassBright;
+    // Target apex jewel on miniature draft
+    ctx.fillStyle = state.tutorial.aligned ? palette.completedGlow : palette.brassBright;
     ctx.strokeStyle = palette.outline;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -829,10 +1028,11 @@
     ctx.fill();
     ctx.stroke();
 
-    // Projected glowing nib on giant bulkhead wall.
+    // Projected nib & target state ring on giant bulkhead wall
+    drawStateRing(targetObj.position.x, targetObj.position.y, 16, targetObj.state);
     ctx.shadowColor = palette.blueprintLine;
-    ctx.shadowBlur = state.tutorial.aligned ? 18 : 10;
-    ctx.fillStyle = state.tutorial.aligned ? palette.blueprintGlow : palette.ivory;
+    ctx.shadowBlur = targetObj.state === "completed" ? 18 : 10;
+    ctx.fillStyle = targetObj.state === "completed" ? palette.completedGlow : palette.ivory;
     ctx.strokeStyle = palette.outline;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -841,24 +1041,26 @@
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    // Draggable foreground stylus handle on the miniature blueprint.
-    ctx.shadowColor = state.draggingStylus ? palette.brassBright : palette.blueprintLine;
-    ctx.shadowBlur = state.draggingStylus ? 16 : 8;
+    // Stylus handle with distinct idle / selected / completed ring
+    drawStateRing(miniStylus.x, miniStylus.y, stylus.shape.r + 5, stylus.state);
     ctx.fillStyle = palette.ivory;
     ctx.strokeStyle = palette.outline;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(miniStylus.x, miniStylus.y, 9.5, 0, Math.PI * 2);
+    ctx.arc(miniStylus.x, miniStylus.y, stylus.shape.r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.shadowBlur = 0;
 
-    ctx.fillStyle = state.tutorial.aligned ? palette.blueprintLine : palette.hazardGlow;
+    ctx.fillStyle =
+      stylus.state === "completed"
+        ? palette.completedGlow
+        : stylus.state === "selected"
+          ? palette.selectedGlow
+          : palette.hazardGlow;
     ctx.beginPath();
     ctx.arc(miniStylus.x, miniStylus.y, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Short first-interaction hint — REMOVED immediately once alignment succeeds.
     if (!state.tutorial.hintDismissed) {
       const hintText = "Drag stylus to apex ▲";
       ctx.font = "700 10.5px 'Segoe UI', system-ui, sans-serif";
@@ -882,7 +1084,6 @@
       ctx.fillText(hintText, bx + bw / 2, by + bh / 2 + 0.5);
     }
 
-    // Subtle celebration ring fading out right after success.
     if (state.tutorial.successPulse > 0) {
       const r = 14 + (1 - state.tutorial.successPulse) * 42;
       ctx.strokeStyle = `rgba(184, 255, 246, ${state.tutorial.successPulse.toFixed(2)})`;
@@ -911,14 +1112,6 @@
       ctx.lineTo(c.x + sx * 1, c.y + sy * 1);
       ctx.lineTo(c.x + sx * arm, c.y + sy * 1);
       ctx.stroke();
-
-      if (active) {
-        ctx.font = "600 9.5px 'Segoe UI', system-ui, sans-serif";
-        ctx.fillStyle = palette.hazardGlow;
-        ctx.textAlign = c.align;
-        ctx.textBaseline = c.base;
-        ctx.fillText(`${c.id} (${c.x},${c.y})`, c.x + sx * 6, c.y + sy * 6);
-      }
     }
     ctx.restore();
   }
@@ -943,14 +1136,34 @@
     if (state.tutorial.aligned) {
       return;
     }
-    state.tutorial.stylusUV = { u: TUTORIAL.targetUV.u, v: TUTORIAL.targetUV.v };
+    const stylus = state.objects.stylus;
+    const targetObj = state.objects.blueprintTarget;
+
+    stylus.uv = { u: TUTORIAL.targetUV.u, v: TUTORIAL.targetUV.v };
+    stylus.position = zonePoint(ZONES.miniTable, stylus.uv);
+    stylus.state = "completed";
+
+    targetObj.state = "completed";
+    targetObj.traceProgress = 100;
+
     state.tutorial.aligned = true;
     state.tutorial.hintDismissed = true;
     state.tutorial.successPulse = 1;
     state.draggingStylus = false;
     state.traceProgress = 100;
     updateHud();
-    console.info(`[${CONFIG.id}] First interaction complete — hint removed, bulkhead aligned!`);
+  }
+
+  function toggleMirrorSwitch() {
+    const sw = state.objects.mirrorSwitch;
+    const mp = state.objects.mirrorPanel;
+    sw.toggled = !sw.toggled;
+    sw.state = sw.toggled ? "completed" : "selected";
+    mp.angleDeg = (mp.angleDeg + CONFIG.mirrorStepDeg) % 360;
+    mp.state = mp.angleDeg % 90 === 45 ? "completed" : "selected";
+    state.mirrorAngleDeg = mp.angleDeg;
+    state.switchCount += 1;
+    updateHud();
   }
 
   function updateTutorialProgress() {
@@ -959,11 +1172,12 @@
     }
     const startPt = zonePoint(ZONES.miniTable, TUTORIAL.startUV);
     const targetPt = zonePoint(ZONES.miniTable, TUTORIAL.targetUV);
-    const stylusPt = zonePoint(ZONES.miniTable, state.tutorial.stylusUV);
+    const stylusPt = state.objects.stylus.position;
     const totalDist = Math.hypot(targetPt.x - startPt.x, targetPt.y - startPt.y);
     const remDist = Math.hypot(targetPt.x - stylusPt.x, targetPt.y - stylusPt.y);
 
     state.traceProgress = Math.max(0, Math.min(99, ((totalDist - remDist) / totalDist) * 100));
+    state.objects.blueprintTarget.traceProgress = state.traceProgress;
     if (remDist <= CONFIG.tutorialSnapPx) {
       completeTutorialAlignment();
     }
@@ -998,12 +1212,13 @@
 
     drawBackground(state.time);
     drawAtmosphere();
-    drawInactiveHazards();
+    drawCannonBallastObject();
     drawBlueprintPanel(ZONES.miniTable, 18, "Scale 1:1 Source Draft", !state.tutorial.aligned);
     drawBlueprintPanel(ZONES.giantWall, 24, "Projected Deck Bulkhead", state.tutorial.aligned);
-    drawBlueprintShape(ZONES.miniTable, 2, progress);
-    drawBlueprintShape(ZONES.giantWall, 3, progress);
+    drawBlueprintShape(ZONES.miniTable, 2, progress, state.objects.stylus.state);
+    drawBlueprintShape(ZONES.giantWall, 3, progress, state.objects.blueprintTarget.state);
     drawRiggingAndPantograph();
+    drawMirrorAndSwitchObjects();
     drawInteractiveNodes(state.time);
     drawCornerCalibration();
     drawPointerReticle();
@@ -1011,10 +1226,10 @@
 
   function updateHud() {
     if (hud.stage) {
-      hud.stage.textContent = state.tutorial.aligned ? "Deck I · Aligned" : "Deck I · Tutorial";
+      hud.stage.textContent = state.tutorial.aligned ? "Deck I · Aligned" : "Deck I · Objects";
     }
     if (hud.mirror) {
-      hud.mirror.textContent = `Mirrors: ${state.mirrorAngleDeg}° (Idle)`;
+      hud.mirror.textContent = `Mirrors: ${state.mirrorAngleDeg}°`;
     }
     if (hud.trace) {
       hud.trace.textContent = `Trace: ${Math.round(state.traceProgress)}%`;
@@ -1042,18 +1257,34 @@
 
     if (ev.type === "pointerdown") {
       state.pointer.isDown = true;
-      const stylusPt = zonePoint(ZONES.miniTable, state.tutorial.stylusUV);
+      const stylus = state.objects.stylus;
       const targetPt = zonePoint(ZONES.miniTable, TUTORIAL.targetUV);
-      const distStylus = Math.hypot(mapped.x - stylusPt.x, mapped.y - stylusPt.y);
       const distTarget = Math.hypot(mapped.x - targetPt.x, mapped.y - targetPt.y);
 
       if (!state.tutorial.aligned && distTarget <= 26) {
         completeTutorialAlignment();
-      } else if (distStylus <= 28) {
+      } else if (hitTestObject(stylus, mapped.x, mapped.y)) {
+        selectObject("stylus");
         state.draggingStylus = true;
+      } else if (hitTestObject(state.objects.mirrorSwitch, mapped.x, mapped.y)) {
+        selectObject("mirrorSwitch");
+        toggleMirrorSwitch();
+      } else if (hitTestObject(state.objects.linkageScale, mapped.x, mapped.y)) {
+        selectObject("linkageScale");
+        const scaleObj = state.objects.linkageScale;
+        scaleObj.scaleFactor = scaleObj.scaleFactor >= 1.6 ? 1.0 : Number((scaleObj.scaleFactor + 0.3).toFixed(1));
+        if (scaleObj.scaleFactor === 1.6) scaleObj.state = "completed";
+      } else if (hitTestObject(state.objects.mirrorPanel, mapped.x, mapped.y)) {
+        selectObject("mirrorPanel");
+      } else if (hitTestObject(state.objects.cannonBallast, mapped.x, mapped.y)) {
+        selectObject("cannonBallast");
+      } else if (hitTestObject(state.objects.blueprintTarget, mapped.x, mapped.y)) {
+        selectObject("blueprintTarget");
       }
     } else if (ev.type === "pointermove" && state.draggingStylus) {
-      state.tutorial.stylusUV = pointToMiniUV(mapped.x, mapped.y);
+      const stylus = state.objects.stylus;
+      stylus.uv = pointToMiniUV(mapped.x, mapped.y);
+      stylus.position = zonePoint(ZONES.miniTable, stylus.uv);
       updateTutorialProgress();
     } else if (ev.type === "pointerup") {
       state.pointer.isDown = false;
@@ -1073,18 +1304,32 @@
 
   function handleRetry() {
     state.retryCount += 1;
-    state.mirrorAngleDeg = 0;
-    state.traceProgress = 0;
-    state.switchCount = 0;
-    state.draggingStylus = false;
-    state.pointer.isDown = false;
-    state.tutorial.stylusUV = { u: TUTORIAL.startUV.u, v: TUTORIAL.startUV.v };
-    state.tutorial.aligned = false;
-    state.tutorial.hintDismissed = false;
-    state.tutorial.successPulse = 0;
+    resetInteractiveObjects();
     state.bubbles = seedBubbles(22);
     updateHud();
-    console.info(`[${CONFIG.id}] Tutorial deck reset (retry #${state.retryCount}) — hint restored`);
+    console.info(`[${CONFIG.id}] Interactive objects reset (retry #${state.retryCount})`);
+  }
+
+  function verifyResetReproduction() {
+    const before = cloneData(OPENING_SNAPSHOT);
+    // Mutate every object away from its opening arrangement
+    state.objects.stylus.position.x += 40;
+    state.objects.stylus.state = "completed";
+    state.objects.linkageScale.scaleFactor = 1.6;
+    state.objects.linkageScale.state = "selected";
+    state.objects.mirrorSwitch.toggled = true;
+    state.objects.mirrorSwitch.state = "completed";
+    state.objects.mirrorPanel.angleDeg = 135;
+    state.objects.mirrorPanel.state = "selected";
+    state.objects.blueprintTarget.traceProgress = 100;
+    state.objects.blueprintTarget.state = "completed";
+    state.objects.cannonBallast.position.x += 65;
+    state.objects.cannonBallast.state = "selected";
+
+    resetInteractiveObjects();
+    const after = snapshotObjectsState();
+    const matches = JSON.stringify(before) === JSON.stringify(after);
+    return { matches, objectCount: Object.keys(state.objects).length };
   }
 
   function verifyCorners(rects) {
@@ -1129,6 +1374,7 @@
 
   function verifySetup() {
     const cornerCheck = verifyCorners();
+    const resetCheck = verifyResetReproduction();
     const checks = {
       canvasFound: Boolean(canvas),
       context2dReady: Boolean(ctx),
@@ -1137,17 +1383,17 @@
       ),
       logicalSize: `${CONFIG.logicalWidth}x${CONFIG.logicalHeight}`,
       cornersAtTwoSizesOk: cornerCheck.allOk,
-      hazardsInactive: !state.hazards.ballastActive && !state.hazards.mirrorsActive,
-      firstHintVisible: !state.tutorial.hintDismissed,
+      interactiveObjects: resetCheck.objectCount,
+      resetReproducesOpening: resetCheck.matches,
     };
 
-    if (!checks.canvasFound || !checks.context2dReady || !cornerCheck.allOk) {
-      console.error(`[${CONFIG.id}] Scene verification FAILED:`, checks);
+    if (!checks.canvasFound || !checks.context2dReady || !cornerCheck.allOk || !resetCheck.matches) {
+      console.error(`[${CONFIG.id}] Interactive objects verification FAILED:`, checks);
       return false;
     }
 
     console.info(
-      `[${CONFIG.id}] ${CONFIG.title} scene art ready (Step ${CONFIG.step}) — checks passed`,
+      `[${CONFIG.id}] ${CONFIG.title} interactive objects ready (Step ${CONFIG.step}) — checks passed`,
       checks
     );
     return true;
@@ -1189,6 +1435,10 @@
     verifyCorners,
     fitCanvasToWindow,
     completeTutorialAlignment,
+    toggleMirrorSwitch,
+    selectObject,
+    resetInteractiveObjects,
+    verifyResetReproduction,
   };
   init();
 })();

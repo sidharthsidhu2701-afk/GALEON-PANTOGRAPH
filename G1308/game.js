@@ -4,7 +4,7 @@
   const CONFIG = {
     id: "G1308",
     title: "Galleon Pantograph",
-    step: "11/20",
+    step: "12/20",
     logicalWidth: 960,
     logicalHeight: 540,
     aspectRatio: 960 / 540,
@@ -62,6 +62,18 @@
     { u: 0.78, v: 0.78 },
   ];
 
+  // Separate Level 2 constraint configuration (does not affect Level 1)
+  const LEVEL2_CONSTRAINTS = {
+    requireMirrorLane: true,
+    timeLimitSec: 45,
+    ballastCycleSpeedPx: 95,
+    ballastMinX: 318,
+    ballastMaxX: 564,
+    getActiveLane(angleDeg) {
+      return Math.abs(angleDeg % 90) === 45 ? "lower" : "upper";
+    },
+  };
+
   // Separate Level 1 & Level 2 configurations
   const LEVELS = {
     1: {
@@ -72,6 +84,7 @@
       mirrorsActive: false,
       ballastActive: false,
       timeLimitSec: null,
+      constraints: null,
       requiredScaleFactor: 1.0,
       startUV: { u: 0.22, v: 0.78 },
       checkpoints: [
@@ -87,7 +100,8 @@
       splitLanes: true,
       mirrorsActive: true,
       ballastActive: true,
-      timeLimitSec: 45,
+      timeLimitSec: LEVEL2_CONSTRAINTS.timeLimitSec,
+      constraints: LEVEL2_CONSTRAINTS,
       requiredScaleFactor: 1.0,
       startUV: { u: 0.22, v: 0.34 },
       checkpoints: [
@@ -370,6 +384,7 @@
     state.objects.stylus.uv = cloneData(levelCfg.startUV);
     state.objects.stylus.position = zonePoint(ZONES.miniTable, levelCfg.startUV);
     state.objects.cannonBallast.active = levelCfg.ballastActive;
+    state.objects.cannonBallast.vx = levelCfg.ballastActive ? LEVEL2_CONSTRAINTS.ballastCycleSpeedPx : 0;
 
     state.selectedObjectId = null;
     state.draggingStylus = false;
@@ -944,9 +959,22 @@
     const levelCfg = LEVELS[state.currentLevel] || LEVELS[1];
 
     if (levelCfg.splitLanes) {
-      // Level 2 split-lane dual-target layout
+      // Level 2 split-lane dual-target layout with active mirror lane highlight
+      const activeLane = levelCfg.constraints
+        ? levelCfg.constraints.getActiveLane(state.mirrorAngleDeg)
+        : "upper";
       const midY = zone.y + zone.h / 2;
       ctx.save();
+
+      if (zone === ZONES.giantWall) {
+        ctx.fillStyle = "rgba(78, 240, 200, 0.08)";
+        if (activeLane === "upper") {
+          ctx.fillRect(zone.x + 2, zone.y + 2, zone.w - 4, zone.h / 2 - 3);
+        } else {
+          ctx.fillRect(zone.x + 2, midY + 1, zone.w - 4, zone.h / 2 - 3);
+        }
+      }
+
       ctx.strokeStyle = palette.brass;
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -955,10 +983,19 @@
       ctx.stroke();
 
       ctx.font = "700 9.5px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = "rgba(105, 239, 224, 0.7)";
       ctx.textAlign = "left";
-      ctx.fillText("UPPER LANE", zone.x + 10, zone.y + 16);
-      ctx.fillText("LOWER LANE", zone.x + 10, midY + 16);
+      ctx.fillStyle = activeLane === "upper" ? palette.completedGlow : "rgba(105, 239, 224, 0.45)";
+      ctx.fillText(
+        activeLane === "upper" ? "UPPER LANE · BEAM ACTIVE" : "UPPER LANE · BLOCKED",
+        zone.x + 10,
+        zone.y + 16
+      );
+      ctx.fillStyle = activeLane === "lower" ? palette.completedGlow : "rgba(105, 239, 224, 0.45)";
+      ctx.fillText(
+        activeLane === "lower" ? "LOWER LANE · BEAM ACTIVE" : "LOWER LANE · BLOCKED",
+        zone.x + 10,
+        midY + 16
+      );
 
       const upperA = zonePoint(zone, { u: 0.25, v: 0.25 });
       const upperB = zonePoint(zone, { u: 0.75, v: 0.25 });
@@ -1397,6 +1434,7 @@
   }
 
   function evaluateLevel1Mechanics() {
+    const levelCfg = LEVELS[state.currentLevel] || LEVELS[1];
     const stylus = state.objects.stylus;
     const scaleFactor = state.objects.linkageScale.scaleFactor;
     const projectedUV = scaleAroundPivotUV(stylus.uv, scaleFactor);
@@ -1406,7 +1444,11 @@
     state.level1.projectedWallPos = wallPos;
 
     // Exact logical state check: linkage scale must match required 1.0x ratio.
-    const validScaleState = Math.abs(scaleFactor - CONFIG.requiredScaleFactor) < 1e-6;
+    const validScaleState = Math.abs(scaleFactor - levelCfg.requiredScaleFactor) < 1e-6;
+    const activeLane =
+      levelCfg.constraints && levelCfg.constraints.requireMirrorLane
+        ? levelCfg.constraints.getActiveLane(state.mirrorAngleDeg)
+        : null;
 
     let clearedCount = 0;
     let firstUncleared = -1;
@@ -1419,17 +1461,18 @@
         cp.minDeviationPx = dev;
       }
 
-      // Sprite bounds contact check + exact state check + double-credit prevention.
       const inBoundsContact = spriteBoundsOverlap(
         wallPos,
         CONFIG.nibRadius,
         cp.wallPos,
         cp.radius
       );
+      const laneAllowed = !activeLane || cp.lane === activeLane;
 
       if (
         inBoundsContact &&
         validScaleState &&
+        laneAllowed &&
         !cp.cleared &&
         !cp.credited &&
         !state.level1.creditedIds.has(cp.id)
@@ -1464,12 +1507,26 @@
       state.level1.completed = true;
       state.level1.hudFrozen = true;
       state.level1.resultStatus = "won";
-      state.level1.resultReason = "All 3 bulkhead checkpoints aligned at 1.0x pivot scale.";
+      state.level1.resultReason =
+        levelCfg.id === 2
+          ? "Dual-lane bulkhead traced with 45° mirror routing!"
+          : "All 3 bulkhead checkpoints aligned at 1.0x pivot scale.";
       state.tutorial.aligned = true;
       state.tutorial.hintDismissed = true;
       state.tutorial.successPulse = 1;
       stylus.state = "completed";
       state.objects.blueprintTarget.state = "completed";
+    } else if (
+      !state.level1.completed &&
+      !state.level1.failed &&
+      levelCfg.timeLimitSec &&
+      state.level1.elapsedSec >= levelCfg.timeLimitSec
+    ) {
+      state.level1.failed = true;
+      state.level1.hudFrozen = true;
+      state.level1.resultStatus = "failed";
+      state.level1.resultReason = "Time expired: deck flooded before dual-lane trace completed.";
+      state.draggingStylus = false;
     } else if (
       !state.level1.completed &&
       !state.level1.failed &&
@@ -1534,9 +1591,20 @@
       });
     }
 
-    // Level 1 core mechanic: advance timer & evaluate until completion freezes HUD
+    // Level 1 & Level 2 core mechanic: advance timer, ballast & evaluate until completion
     if (!state.level1.hudFrozen) {
       state.level1.elapsedSec += dt;
+      const ballast = state.objects.cannonBallast;
+      if (ballast.active) {
+        ballast.position.x += ballast.vx * dt;
+        if (ballast.position.x >= LEVEL2_CONSTRAINTS.ballastMaxX) {
+          ballast.position.x = LEVEL2_CONSTRAINTS.ballastMaxX;
+          ballast.vx = -Math.abs(ballast.vx);
+        } else if (ballast.position.x <= LEVEL2_CONSTRAINTS.ballastMinX) {
+          ballast.position.x = LEVEL2_CONSTRAINTS.ballastMinX;
+          ballast.vx = Math.abs(ballast.vx);
+        }
+      }
       evaluateLevel1Mechanics();
     }
     updateHud();
@@ -1566,9 +1634,11 @@
       return;
     }
     const { logicalWidth: W, logicalHeight: H, palette } = CONFIG;
+    const levelCfg = LEVELS[state.currentLevel] || LEVELS[1];
     const isWon = state.level1.resultStatus === "won";
     const accent = isWon ? palette.completedGlow : palette.hazardGlow;
-    const title = isWon ? "DECK I CLEARED" : "RIGGING FAULT";
+    const deckLabel = levelCfg.name.split(" · ")[0].toUpperCase();
+    const title = isWon ? `${deckLabel} CLEARED` : "RIGGING FAULT";
 
     const boxW = 470;
     const boxH = 128;
@@ -1992,6 +2062,7 @@
   window.G1308 = {
     CONFIG,
     LEVELS,
+    LEVEL2_CONSTRAINTS,
     ZONES,
     INPUT_BINDINGS,
     state,

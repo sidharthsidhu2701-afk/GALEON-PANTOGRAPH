@@ -2348,7 +2348,7 @@
     state.objects.cannonBallast.position.x += 65;
     state.objects.cannonBallast.state = "selected";
 
-    resetInteractiveObjects();
+    resetInteractiveObjects(1);
     const after = snapshotObjectsState();
     const matches = JSON.stringify(before) === JSON.stringify(after);
     return { matches, objectCount: Object.keys(state.objects).length };

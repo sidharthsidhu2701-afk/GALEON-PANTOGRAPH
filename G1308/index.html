@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>G1308 · Galleon Pantograph</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="game-shell">
+    <header class="hud-bar" aria-label="Game status bar">
+      <div class="title-block">
+        <span class="game-code">G1308</span>
+        <h1 class="game-title">Galleon Pantograph</h1>
+      </div>
+      <div class="hud-meta">
+        <span class="hud-chip" id="hud-stage">Deck I · Setup</span>
+        <span class="hud-chip" id="hud-mirror">Mirrors: 0°</span>
+        <span class="hud-chip" id="hud-trace">Trace: 0%</span>
+      </div>
+    </header>
+
+    <main class="viewport-frame">
+      <canvas id="game-canvas" width="1280" height="720" aria-label="Galleon Pantograph game canvas">
+        Your browser does not support HTML5 Canvas.
+      </canvas>
+    </main>
+
+    <footer class="control-strip">
+      <span>Sunken Galleon Action-Puzzle · Step 01 / 20 — Project Setup</span>
+      <span id="hud-status">Canvas Ready · Open DevTools Console to Verify</span>
+    </footer>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
